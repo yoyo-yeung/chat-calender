@@ -8,15 +8,19 @@ import {
   type Category,
 } from './event';
 
-function bounds(event: CalendarEvent): [number, number] {
+export interface TimeSlot {
+  start: string;
+  end: string;
+}
+
+type EventRange = Pick<CalendarEvent, 'start' | 'end' | 'allDay'>;
+
+function bounds(event: EventRange): [number, number] {
   const suffix = event.allDay ? 'T00:00:00' : '';
   return [Date.parse(event.start + suffix), Date.parse(event.end + suffix)];
 }
 
-export function eventsOverlap(
-  first: CalendarEvent,
-  second: CalendarEvent,
-): boolean {
+export function eventsOverlap(first: EventRange, second: EventRange): boolean {
   const [start, end] = bounds(first);
   const [otherStart, otherEnd] = bounds(second);
   return start < otherEnd && otherStart < end;
@@ -103,10 +107,54 @@ export class CalendarService {
     });
   }
 
-  findOverlaps(event: CalendarEvent): CalendarEvent[] {
+  findOverlaps(event: EventRange & { id?: string }): CalendarEvent[] {
     return this.list().filter(
       (other) => other.id !== event.id && eventsOverlap(event, other),
     );
+  }
+
+  conflictsInRange(start: Date, end: Date): [CalendarEvent, CalendarEvent][] {
+    const events = this.queryRange(start, end);
+    const pairs: [CalendarEvent, CalendarEvent][] = [];
+    for (let index = 0; index < events.length; index++) {
+      for (const other of events.slice(index + 1)) {
+        // Both events and their intersection must fall inside the requested window.
+        if (eventsOverlap(events[index], other))
+          pairs.push([events[index], other]);
+      }
+    }
+    return pairs;
+  }
+
+  findFreeSlots(start: Date, end: Date, minimumMinutes: number): TimeSlot[] {
+    if (!Number.isFinite(minimumMinutes) || minimumMinutes <= 0) {
+      throw new Error('Minimum slot duration must be positive.');
+    }
+    const occupied = this.queryRange(start, end)
+      .map(bounds)
+      .sort((a, b) => a[0] - b[0]);
+    const slots: TimeSlot[] = [];
+    let cursor = start.getTime();
+    const limit = end.getTime();
+    const minimum = minimumMinutes * 60_000;
+    function addGap(gapEnd: number) {
+      if (gapEnd - cursor >= minimum) {
+        slots.push({
+          start: new Date(cursor).toISOString(),
+          end: new Date(gapEnd).toISOString(),
+        });
+      }
+    }
+    for (const [busyStart, busyEnd] of occupied) {
+      addGap(Math.min(busyStart, limit));
+      cursor = Math.max(cursor, busyEnd);
+    }
+    addGap(limit);
+    return slots;
+  }
+
+  restore(event: CalendarEvent): void {
+    this.importJson(serializeCalendarData([event]));
   }
 
   exportJson(): string {

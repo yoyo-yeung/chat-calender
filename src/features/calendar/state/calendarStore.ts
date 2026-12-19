@@ -9,6 +9,7 @@ import { sampleCalendarJson } from '../domain/sample';
 import { LocalStorageEventRepository } from '../persistence/LocalStorageEventRepository';
 
 interface CalendarState {
+  service: CalendarService;
   events: CalendarEvent[];
   storageError: string | null;
   reload: () => void;
@@ -41,6 +42,7 @@ export function createCalendarStore(
     }
 
     return {
+      service,
       events: initialEvents,
       storageError,
       reload,

@@ -1,6 +1,6 @@
 # DayPilot architecture
 
-DayPilot is a static, browser-only personal calendar. Manual calendar operations are implemented and will also support a future conversational assistant.
+DayPilot is a static, browser-only personal calendar. Manual calendar operations and the deterministic conversational assistant share a single calendar service.
 
 ## Source layout
 
@@ -15,7 +15,8 @@ src/
       persistence/         Browser localStorage implementation
       state/               Zustand store and service coordination
     assistant/
-      components/          Collapsible assistant placeholder
+      components/          Collapsible conversation and result cards
+      domain/              Assistant engine, intent rules, dates and command registry
   test/                    Shared component test setup
 ```
 
@@ -24,10 +25,11 @@ src/
 ```mermaid
 flowchart TD
     UI[Calendar presentation] --> State[Zustand state]
-    Chat[Future assistant presentation] --> Model[Browser model worker]
-    Model --> Validation[Zod command validation]
-    Validation --> State
-    State --> Service[Calendar service]
+    Chat[Assistant presentation] --> Engine[Rule-based assistant engine]
+    Engine --> Validation[Zod command registry]
+    Validation --> Service[Calendar service]
+    Engine -->|Refresh after mutations| State
+    State --> Service
     Service --> Repository[Event repository]
     Repository --> Storage[(Browser localStorage)]
 ```
@@ -51,11 +53,19 @@ JSON export uses the same versioned envelope. Imports validate the entire payloa
 
 The service reads current persisted events before applying each mutation. Storage events keep other open tabs informed. Truly simultaneous writes in separate tabs are subject to localStorage's lack of multi-document transactions.
 
-## Future assistant
+## Deterministic assistant
+
+The assistant implements `AssistantEngine`, which accepts text, selection, confirmation, cancellation and undo actions and returns structured replies. The rule-based implementation classifies English requests and extracts dates and times with Chrono Node. It keeps incomplete requests, ambiguous event candidates and pending mutation previews in page memory.
+
+The shared command registry validates arguments through Zod and dispatches operations to the same CalendarService instance used by the Zustand store. The engine performs no direct storage operations. Confirmed mutations refresh the store immediately. Updates and deletion compare the current event against the preview snapshot before executing. Creation and updates recheck overlaps before confirmation, and undo checks for intervening edits before reversing a mutation. Deleted events are restored using the validated import path, preserving their IDs.
+
+Conflict pairs and free-slot calculation live in CalendarService and share its event interval semantics, including all-day boundaries. Conversation content and undo history are held in memory. The assistant uses bundled JavaScript and does not make network requests.
+
+## Future optional model inference
 
 A suitable local model and inference runtime will be evaluated for browser compatibility, download size and hardware requirements. Public model assets may be downloaded and cached. Inference should run in a Web Worker where the chosen runtime supports it, keeping the interface responsive.
 
-The model will propose typed calendar commands. Validate these commands at runtime and pass them through the same calendar service used by the calendar UI. Present ambiguous requests for clarification and consequential changes for user confirmation. Return structured operation results to the conversation. Prompts, event data and model outputs must remain in the browser.
+A future engine may propose typed calendar commands through the same interface and registry. Validate these commands at runtime and pass them through the same calendar service used by the calendar UI. Present ambiguous requests for clarification and consequential changes for user confirmation. Return structured operation results to the conversation. Prompts, event data and model outputs must remain in the browser.
 
 ## Static deployment
 
@@ -65,4 +75,4 @@ Development and test tools run locally under Node.js. The deployed application r
 
 ## Testing
 
-Vitest covers calendar domain operations, validation, persistence, backups, range queries and overlap detection. React Testing Library and jsdom exercise rendering, keyboard navigation and manual event workflows. Real-browser testing remains useful for responsive layout, native dialogs, storage behaviour and future local model execution.
+Vitest covers calendar domain operations, validation, persistence, backups, range queries, overlap detection, assistant intent and date extraction, clarification, confirmation and undo. Assistant tests use an injected reference date and UTC timezone. React Testing Library and jsdom exercise rendering, keyboard navigation and manual event workflows. Real-browser testing remains useful for responsive layout, native dialogs, storage behaviour and future local model execution.

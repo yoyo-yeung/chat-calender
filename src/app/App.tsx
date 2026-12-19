@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useStore } from 'zustand';
 import type FullCalendar from '@fullcalendar/react';
 import { AssistantPanel } from '../features/assistant/components/AssistantPanel';
+import { RuleBasedAssistantEngine } from '../features/assistant/domain/RuleBasedAssistantEngine';
 import { CalendarPanel } from '../features/calendar/components/CalendarPanel';
 import { CalendarSidebar } from '../features/calendar/components/CalendarSidebar';
 import { EventEditor } from '../features/calendar/components/EventEditor';
@@ -29,6 +30,12 @@ function downloadJson(data: string, filename: string) {
 export function App() {
   const [store] = useState(createCalendarStore);
   const calendar = useStore(store);
+  const [assistant] = useState(
+    () =>
+      new RuleBasedAssistantEngine(store.getState().service, () =>
+        store.getState().reload(),
+      ),
+  );
   const calendarRef = useRef<FullCalendar>(null);
   const [selectedDate, setSelectedDate] = useState(() => localDate(new Date()));
   const [assistantOpen, setAssistantOpen] = useState(true);
@@ -196,6 +203,14 @@ export function App() {
         </main>
         <AssistantPanel
           expanded={assistantOpen}
+          engine={assistant}
+          onEdit={(id) => {
+            const event = store
+              .getState()
+              .events.find((item) => item.id === id);
+            if (event) editEvent(event);
+            else setError('This event no longer exists.');
+          }}
           onToggle={() => setAssistantOpen((open) => !open)}
         />
       </div>

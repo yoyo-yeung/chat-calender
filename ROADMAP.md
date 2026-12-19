@@ -24,19 +24,20 @@
 - Add optional sample events, light and dark themes, and JSON backup import and export.
 - Test persistence, validation, date-range queries, overlap detection and manual CRUD.
 
-## 4. Browser-based inference
+## 4. Deterministic conversational calendar management — complete
+
+- Implement English intent classification and Chrono Node date extraction.
+- Define an extensible assistant engine interface and validated command registry.
+- Connect the conversation interface to the shared calendar service, including search, summaries, conflicts and available time slots.
+- Clarify ambiguous requests, preview mutations, require confirmation and provide guarded undo.
+- Test deterministic date parsing, conversation behaviour and consistency between both interfaces.
+
+## 5. Optional browser-based model inference
 
 - Evaluate local models for browser compatibility and calendar command quality.
 - Implement public model asset downloading, caching and progress feedback.
 - Run inference locally and handle unsupported devices and resource limits.
-- Define and validate structured assistant commands.
-
-## 5. Conversational calendar management
-
-- Build the conversation interface.
-- Connect validated commands to existing calendar operations.
-- Clarify ambiguous requests and confirm consequential mutations.
-- Test privacy boundaries, model errors and consistency between both interfaces.
+- Reuse the assistant engine interface and validated command registry.
 
 ## 6. Release hardening
 

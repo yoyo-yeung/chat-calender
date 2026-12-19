@@ -1,6 +1,6 @@
 # DayPilot contributor instructions
 
-DayPilot is a local-first personal calendar with a future conversational assistant.
+DayPilot is a local-first personal calendar with a deterministic conversational assistant and optional future local model inference.
 
 ## Required constraints
 
@@ -28,4 +28,4 @@ DayPilot is a local-first personal calendar with a future conversational assista
 - Run `npm run typecheck`, `npm run lint`, `npm run format:check`, `npm test` and `npm run build` before submitting changes.
 - Update the architecture and roadmap when design decisions change.
 
-The foundation and manual calendar milestones are implemented. Browser-based assistant inference and conversational calendar operations belong to subsequent milestones.
+The foundation, manual calendar and deterministic conversational assistant milestones are implemented. Future model-based inference must use the shared assistant interface and command validation.
