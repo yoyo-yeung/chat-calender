@@ -10,6 +10,8 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   test: {
     environment: 'jsdom',
+    // Bound concurrent jsdom workflows to avoid interaction timeouts under load.
+    maxWorkers: 4,
     setupFiles: ['./src/test/setup.ts'],
   },
 });

@@ -8,6 +8,7 @@ import {
   type CalendarEvent,
   type EventInput,
 } from '../../calendar/domain/event';
+import { assistantControl } from './AssistantEngine';
 import type {
   AssistantEngine,
   AssistantInput,
@@ -182,6 +183,44 @@ export class RuleBasedAssistantEngine implements AssistantEngine {
     }
   }
 
+  get hasPendingRequest(): boolean {
+    return Boolean(this.pending);
+  }
+
+  resetConversation(): void {
+    this.pending = null;
+    this.selectedId = undefined;
+    this.selectableIds.clear();
+    // Keep shared undo history when switching assistant modes.
+  }
+
+  // Remote planners enter through the same validated preview/read path as the
+  // deterministic assistant. This method never confirms a mutation.
+  proposeCommand(
+    input: unknown,
+    summary = false,
+  ): AssistantReply | Promise<AssistantReply> {
+    if (this.pending?.kind === 'confirm') {
+      return this.reply(
+        'Confirm or cancel the proposed change before continuing.',
+      );
+    }
+    const command = commandSchema.parse(input);
+    this.pending = null;
+    switch (command.name) {
+      case 'create_event':
+        return this.preview(command);
+      case 'update_event':
+      case 'delete_event':
+        return this.preview(
+          command,
+          requireEvent(this.calendar, command.args.id),
+        );
+      default:
+        return this.read(command, summary);
+    }
+  }
+
   private reply(
     text: string,
     details: Partial<AssistantReply> = {},
@@ -205,12 +244,10 @@ export class RuleBasedAssistantEngine implements AssistantEngine {
 
   private handleText(text: string): AssistantReply | Promise<AssistantReply> {
     if (!text) return this.reply('Enter a calendar request.');
-    const control = text.toLowerCase().replace(/[.!?]+$/, '');
-    if (/^(?:yes|confirm|yes,? please|confirm deletion)$/.test(control))
-      return this.confirm();
-    if (/^(?:no|cancel|never mind|nevermind|cancel action)$/.test(control))
-      return this.cancel();
-    if (/^undo(?: last (?:action|change))?$/.test(control)) return this.undo();
+    const control = assistantControl(text);
+    if (control === 'confirm') return this.confirm();
+    if (control === 'cancel') return this.cancel();
+    if (control === 'undo') return this.undo();
     if (this.pending?.kind === 'confirm')
       return this.reply(
         'Confirm or cancel the proposed change before continuing.',

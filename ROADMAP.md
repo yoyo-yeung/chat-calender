@@ -39,14 +39,21 @@
 - Integrate explicit semantic searches into the sidebar and assistant, with local asset controls and keyword fallback.
 - Add a synthetic retrieval evaluation dataset and optional Recall@K script.
 
-## 6. Optional browser-based LLM inference
+## 6. Optional OpenRouter AI assistant — complete
+
+- Connect to verified free models directly from the browser and check model capabilities.
+- Add memory-only user API key settings, connection tests and explicit AI mode selection.
+- Validate tool and structured JSON commands, reuse local previews/confirmation and undo, and support cancellation and Basic fallback.
+- Document external inference privacy and mock OpenRouter in automated tests.
+
+## 7. Optional browser-based LLM inference
 
 - Evaluate local models for browser compatibility and calendar command quality.
 - Implement public model asset downloading, caching and progress feedback.
 - Run inference locally and handle unsupported devices and resource limits.
 - Reuse the assistant engine interface and validated command registry.
 
-## 7. Release hardening
+## 8. Release hardening
 
 - Verify browser compatibility, responsiveness and accessibility.
 - Evaluate offline application loading and model asset caching.

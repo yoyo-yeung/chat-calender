@@ -17,6 +17,9 @@ interface Props {
   expanded: boolean;
   onToggle: () => void;
   engine: AssistantEngine;
+  mode: 'basic' | 'ai';
+  onBasicMode: () => void;
+  redactMessage: (text: string) => string;
   semanticStatus: SemanticStatus;
   onEdit: (id: string) => void;
 }
@@ -70,11 +73,13 @@ function EventCard({
   number,
   onOpen,
   onSelect,
+  showDetails = false,
 }: {
   event: EventInput;
   number?: number;
   onOpen?: () => void;
   onSelect?: () => void;
+  showDetails?: boolean;
 }) {
   const category = categories[event.category];
   return (
@@ -103,6 +108,14 @@ function EventCard({
       </p>
       {event.location && (
         <p className="assistant-card-time">{event.location}</p>
+      )}
+      {showDetails && event.description && (
+        <p className="assistant-card-time whitespace-pre-wrap">
+          Description: {event.description}
+        </p>
+      )}
+      {showDetails && event.tags.length > 0 && (
+        <p className="assistant-card-time">Tags: {event.tags.join(', ')}</p>
       )}
       {onSelect && (
         <button
@@ -135,6 +148,9 @@ export function AssistantPanel({
   expanded,
   onToggle,
   engine,
+  mode,
+  onBasicMode,
+  redactMessage,
   semanticStatus,
   onEdit,
 }: Props) {
@@ -158,9 +174,25 @@ export function AssistantPanel({
 
   async function send(action: AssistantInput, label = labelFor(action)) {
     if (inProgress.current) return;
+    if (action.type === 'text' && redactMessage(action.text) !== action.text) {
+      setMessages((previous) => [
+        ...previous,
+        { role: 'user', text: redactMessage(label) },
+        {
+          role: 'assistant',
+          reply: {
+            text: 'API keys belong in AI settings. This message was not sent or executed.',
+          },
+        },
+      ]);
+      return;
+    }
     inProgress.current = true;
     setBusy(true);
-    setMessages((previous) => [...previous, { role: 'user', text: label }]);
+    setMessages((previous) => [
+      ...previous,
+      { role: 'user', text: redactMessage(label) },
+    ]);
     try {
       const reply = await engine.handle(action);
       setMessages((previous) => [...previous, { role: 'assistant', reply }]);
@@ -204,7 +236,9 @@ export function AssistantPanel({
         </span>
         <div className={expanded ? 'assistant-title' : 'sr-only'}>
           <h2 id="assistant-heading">DayPilot assistant</h2>
-          <p className="assistant-local">Local · Rule-based</p>
+          <p className="assistant-local">
+            {mode === 'ai' ? 'OpenRouter · AI' : 'Local · Basic'}
+          </p>
         </div>
         <button
           className="icon-button assistant-toggle"
@@ -279,10 +313,13 @@ export function AssistantPanel({
                       reply.preview.previous && (
                         <div className="assistant-before">
                           <p>Current event</p>
-                          <EventCard event={reply.preview.previous} />
+                          <EventCard
+                            event={reply.preview.previous}
+                            showDetails
+                          />
                         </div>
                       )}
-                    <EventCard event={reply.preview.event} />
+                    <EventCard event={reply.preview.event} showDetails />
                     {reply.preview.conflicts.length > 0 && (
                       <div className="assistant-conflicts">
                         <p>Scheduling conflict</p>
@@ -407,7 +444,29 @@ export function AssistantPanel({
             Send <span aria-hidden="true">↑</span>
           </button>
         </form>
-        <p className="assistant-privacy">Your messages stay in this browser.</p>
+        {busy && engine.cancelRequest && (
+          <button
+            className="secondary-button mt-2 w-full"
+            onClick={() => engine.cancelRequest?.()}
+          >
+            Stop request
+          </button>
+        )}
+        {mode === 'ai' ? (
+          <div className="assistant-privacy">
+            <p>
+              AI prompts and relevant event information are sent to OpenRouter
+              and its model provider.
+            </p>
+            <button className="secondary-button mt-2" onClick={onBasicMode}>
+              Switch to Basic mode
+            </button>
+          </div>
+        ) : (
+          <p className="assistant-privacy">
+            Your messages stay in this browser.
+          </p>
+        )}
       </div>
     </aside>
   );

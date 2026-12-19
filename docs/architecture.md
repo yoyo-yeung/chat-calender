@@ -1,6 +1,6 @@
 # DayPilot architecture
 
-DayPilot is a static, browser-only personal calendar. Manual calendar operations and the deterministic conversational assistant share a single calendar service.
+DayPilot is a static, browser-only personal calendar. Manual calendar operations, the local deterministic assistant and optional OpenRouter AI planner share a single calendar service.
 
 ## Source layout
 
@@ -17,6 +17,7 @@ src/
     assistant/
       components/          Collapsible conversation and result cards
       domain/              Assistant engine, intent rules, dates and command registry
+      openrouter/          Remote planner, API client, tool schemas and settings
     semantic/
       domain/              Search coordination, ranking, model and evaluation fixture
       persistence/         IndexedDB embedding cache
@@ -31,6 +32,9 @@ src/
 flowchart TD
     UI[Calendar presentation] --> State[Zustand state]
     Chat[Assistant presentation] --> Engine[Rule-based assistant engine]
+    Chat -->|Explicit AI mode| AI[OpenRouter assistant engine]
+    AI -->|HTTPS, limited context| External[OpenRouter / model provider]
+    AI --> Engine
     Engine --> Validation[Zod command registry]
     Validation --> Service[Calendar service]
     Validation -->|Explicit conceptual search| Semantic[Semantic search]
@@ -72,6 +76,16 @@ The shared command registry validates arguments through Zod and dispatches opera
 
 Conflict pairs and free-slot calculation live in CalendarService and share its event interval semantics, including all-day boundaries. Conversation content and undo history are held in memory. Deterministic assistant requests use bundled JavaScript without network requests. Explicit conceptual searches use the validated search command and the semantic retrieval provider.
 
+## Optional OpenRouter AI mode
+
+`OpenRouterAssistantEngine` implements the existing `AssistantEngine` interface and composes the same `RuleBasedAssistantEngine` session used by Basic mode. It is a planner, with no independent calendar mutation or storage implementation. An AI command enters the shared validated proposal or read path, using the Zod command registry and CalendarService. Local confirmation, conflict rechecking, target snapshot checks and undo are shared across modes. A model tool call can never confirm a preview.
+
+The browser calls OpenRouter's OpenAI-compatible chat API at `https://openrouter.ai/api/v1/chat/completions`. The client obtains the public model catalog before each completion and accepts only text-input/output models whose IDs are `openrouter/free` or end in `:free` and whose advertised prices are all zero. It requests a zero prompt/completion/request/image price ceiling and does not configure alternative paid models. It enables function calling only when the selected catalog model advertises tools, otherwise it requests a JSON command, using JSON response formatting where advertised. Tool arguments and structured responses are validated locally. Only one command at a time is accepted. Unknown IDs, invalid commands and incomplete results fail safely. API error bodies and raw network errors are not exposed.
+
+The planner receives the current request, up to ten bounded recent AI conversation messages, the current date/timezone, and only relevant event context when a lookup or reference needs it. A unique search match for a mutation can trigger one additional model request with that event's context. Multiple matches require an explicit user selection. A mutation ID must belong to a relevant actual event supplied in context, and the snapshot is checked before proposing the mutation. For updates the selected event's complete fields may be needed to preserve them; for deletion and read context the planner uses compact summaries. Event content is untrusted and treated as data, not model instructions. The calendar presents actual read/mutation results and local summaries instead of displaying model-generated event claims.
+
+Connections and AI mode selection are held only in React/page memory. The user may save a key, test the key using `GET /api/v1/key`, refresh/select verified free models, enable AI mode after reading the sharing disclosure and remove the key. No credential is written to browser storage, build configuration, exports or logs. Requests omit browser cookies and support cancellation using AbortController and a timeout per request. Auth failures, rate limits, unavailable free models, network failures or invalid model output fall back to the local deterministic assistant as appropriate. User cancellation does not initiate a fallback mutation. Mode or connection changes cancel ongoing remote requests, clear pending commands and start a new conversation while preserving shared calendar undo history.
+
 ## Local semantic retrieval
 
 Calendar search and explicit semantic requests from the assistant share `SemanticSearch`. The service reads calendar events from CalendarService and uses its existing category and interval semantics to filter candidates before inference. An explicit semantic request first embeds the query and embeds only candidate events whose cached vectors are missing or stale. It ranks vectors by cosine similarity and returns current event records in relevance order. Keyword search remains the default and the fallback for model errors and disabled semantic retrieval.
@@ -92,8 +106,8 @@ A future engine may propose typed calendar commands through the same interface a
 
 Vite uses a relative base path (`./`) to support GitHub Pages repository paths and root hosting. The build output in `dist/` contains the application assets. The app currently uses a single page and needs no server routes. If navigation is introduced, use hash-based routing or another approach compatible with static hosting.
 
-Development and test tools run locally under Node.js. The deployed application runs in a browser without a backend or API credentials. No remote inference services are needed. Optional semantic retrieval downloads public model assets on first use.
+Development and test tools run locally under Node.js. The deployed application runs in a browser without an application backend. Basic mode and the calendar require no API credentials. Optional semantic retrieval downloads public model assets on first use. Optional AI mode uses a user-provided OpenRouter key for direct cross-origin requests. Public model catalog CORS, GitHub Pages-origin key/chat preflight headers and browser-readable unauthorized responses have been verified without issuing an authenticated completion.
 
 ## Testing
 
-Vitest covers calendar domain operations, validation, persistence, backups, range queries, overlap detection, assistant intent and date extraction, clarification, confirmation and undo. Assistant tests use an injected reference date and UTC timezone. React Testing Library and jsdom exercise rendering, keyboard navigation and manual event workflows. Semantic tests mock inference and exercise cosine ranking, category/date filters, IndexedDB reconciliation, stale in-flight work, fallback and assistant integration. The optional evaluation script runs the pinned model on synthetic labelled events and reports Recall@K. Real-browser checks verify worker execution and public asset loading.
+Vitest covers calendar domain operations, validation, persistence, backups, range queries, overlap detection, assistant intent and date extraction, clarification, confirmation and undo. Assistant tests use an injected reference date and UTC timezone. React Testing Library and jsdom exercise rendering, keyboard navigation and manual event workflows. Semantic tests mock inference and exercise cosine ranking, category/date filters, IndexedDB reconciliation, stale in-flight work, fallback and assistant integration. The optional evaluation script runs the pinned model on synthetic labelled events and reports Recall@K. Real-browser checks verify worker execution and public asset loading. OpenRouter tests mock the catalog, key check and completions, covering free-model verification, tool and JSON validation, confirmation, ambiguity, rate limits, auth, network failures, cancellation and fallback. No real key or API credits are needed in CI.

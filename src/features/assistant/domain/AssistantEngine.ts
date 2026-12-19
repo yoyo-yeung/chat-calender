@@ -25,7 +25,23 @@ export interface AssistantReply {
   canCancel?: boolean;
 }
 
-// A future asynchronous local model can implement the same conversational interface.
+// Engines share a conversational interface; asynchronous implementations may support cancellation.
 export interface AssistantEngine {
   handle(input: AssistantInput): AssistantReply | Promise<AssistantReply>;
+  cancelRequest?(): void;
+}
+
+export function assistantControl(
+  text: string,
+): 'confirm' | 'cancel' | 'undo' | undefined {
+  const control = text
+    .trim()
+    .toLowerCase()
+    .replace(/[.!?]+$/, '');
+  if (/^(?:yes|confirm|yes,? please|confirm deletion)$/.test(control))
+    return 'confirm';
+  if (/^(?:no|cancel|never mind|nevermind|cancel action)$/.test(control))
+    return 'cancel';
+  if (/^undo(?: last (?:action|change))?$/.test(control)) return 'undo';
+  return undefined;
 }

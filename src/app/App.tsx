@@ -9,6 +9,15 @@ import { useStore } from 'zustand';
 import type FullCalendar from '@fullcalendar/react';
 import { AssistantPanel } from '../features/assistant/components/AssistantPanel';
 import { RuleBasedAssistantEngine } from '../features/assistant/domain/RuleBasedAssistantEngine';
+import {
+  OpenRouterAssistantEngine,
+  type OpenRouterConnection,
+} from '../features/assistant/openrouter/OpenRouterAssistantEngine';
+import {
+  OpenRouterClient,
+  DEFAULT_OPENROUTER_MODEL,
+} from '../features/assistant/openrouter/OpenRouterClient';
+import { OpenRouterSettings } from '../features/assistant/openrouter/components/OpenRouterSettings';
 import { CalendarPanel } from '../features/calendar/components/CalendarPanel';
 import { CalendarSidebar } from '../features/calendar/components/CalendarSidebar';
 import { EventEditor } from '../features/calendar/components/EventEditor';
@@ -74,6 +83,23 @@ export function App() {
         () => store.getState().reload(),
         undefined,
         semantic,
+      ),
+  );
+  const [openRouterClient] = useState(() => new OpenRouterClient());
+  const [connection, setConnection] = useState<OpenRouterConnection>({
+    key: '',
+    model: DEFAULT_OPENROUTER_MODEL,
+  });
+  const connectionRef = useRef(connection);
+  const [assistantMode, setAssistantMode] = useState<'basic' | 'ai'>('basic');
+  const [aiSettingsOpen, setAiSettingsOpen] = useState(false);
+  const [aiAssistant] = useState(
+    () =>
+      new OpenRouterAssistantEngine(
+        assistant,
+        store.getState().service,
+        openRouterClient,
+        () => connectionRef.current,
       ),
   );
   const calendarRef = useRef<FullCalendar>(null);
@@ -230,6 +256,32 @@ export function App() {
     calendarRef.current?.getApi().updateSize();
   }, [assistantOpen]);
 
+  useEffect(() => () => aiAssistant.cancelRequest(), [aiAssistant]);
+
+  function changeAssistantMode(mode: 'basic' | 'ai') {
+    if (mode === assistantMode) return;
+    if (mode === 'ai' && !connectionRef.current.key) {
+      setAiSettingsOpen(true);
+      return;
+    }
+    aiAssistant.resetConversation();
+    setAssistantMode(mode);
+  }
+
+  function changeOpenRouterConnection(next: OpenRouterConnection) {
+    if (
+      next.key === connectionRef.current.key &&
+      next.model === connectionRef.current.model
+    )
+      return;
+    connectionRef.current = next;
+    setConnection(next);
+    if (assistantMode === 'ai') {
+      aiAssistant.resetConversation();
+      setAssistantMode('basic');
+    }
+  }
+
   function createEvent() {
     setEditor({ date: calendarRef.current?.getApi().getDate() ?? new Date() });
   }
@@ -279,9 +331,15 @@ export function App() {
           </div>
           <div className="flex flex-wrap items-center gap-3">
             <span className="privacy-status">
-              <span aria-hidden="true" className="privacy-dot" /> Local to this
-              browser
+              <span aria-hidden="true" className="privacy-dot" /> Calendar
+              stored locally
             </span>
+            <button
+              className="secondary-button"
+              onClick={() => setAiSettingsOpen(true)}
+            >
+              AI settings
+            </button>
             <button
               className="secondary-button theme-button"
               aria-label={dark ? 'Light theme' : 'Dark theme'}
@@ -384,8 +442,16 @@ export function App() {
           />
         </main>
         <AssistantPanel
+          key={assistantMode}
           expanded={assistantOpen}
-          engine={assistant}
+          engine={assistantMode === 'ai' ? aiAssistant : assistant}
+          mode={assistantMode}
+          onBasicMode={() => changeAssistantMode('basic')}
+          redactMessage={(text) =>
+            connection.key
+              ? text.replaceAll(connection.key, '[redacted]')
+              : text
+          }
           semanticStatus={semanticStatus}
           onEdit={(id) => {
             const event = store
@@ -408,6 +474,16 @@ export function App() {
             ×
           </button>
         </div>
+      )}
+      {aiSettingsOpen && (
+        <OpenRouterSettings
+          connection={connection}
+          mode={assistantMode}
+          client={openRouterClient}
+          onConnection={changeOpenRouterConnection}
+          onMode={changeAssistantMode}
+          onClose={() => setAiSettingsOpen(false)}
+        />
       )}
       {editor && (
         <EventEditor

@@ -1,8 +1,8 @@
 # DayPilot
 
-DayPilot is a local-first personal calendar with visual scheduling and a deterministic browser-based conversational assistant.
+DayPilot is a local-first personal calendar with visual scheduling, a local deterministic assistant and optional OpenRouter AI assistance.
 
-DayPilot includes manual calendar management with month, week and day views, date navigation, event editing, keyword search, category filters, light and dark themes, and browser-local persistence. The assistant uses Chrono Node and deterministic rules to interpret calendar requests entirely in the browser. Local semantic retrieval also finds conceptually related events using Transformers.js.
+DayPilot includes manual calendar management with month, week and day views, date navigation, event editing, keyword search, category filters, light and dark themes, and browser-local persistence. Basic mode uses Chrono Node and deterministic rules to interpret calendar requests entirely in the browser. Optional AI mode uses a user-connected OpenRouter free language model for natural-language command planning. Local semantic retrieval also finds conceptually related events using Transformers.js.
 
 ## Calendar features
 
@@ -33,7 +33,7 @@ Open the DayPilot assistant alongside the calendar and try the suggested prompts
 
 The assistant asks for missing information and offers numbered event cards when multiple records match. Select a search result to refer to it with “move it to Friday” or “delete it”. Creation, updates and deletion require a preview and explicit confirmation. Overlapping events are displayed before confirmation. Undo restores the previous state of the last assistant mutation when it is safe to do so.
 
-### Rule-based limitations
+### Basic mode limitations
 
 - The assistant recognises a defined set of English phrases and handles one request at a time. Unfamiliar phrasing, compound operations and ambiguous alternatives may require rephrasing.
 - New timed events default to 60 minutes and the Personal category unless another duration or explicit category is supplied. Specify a date and a start time, or say “all day”. Use AM/PM or a 24-hour clock.
@@ -44,6 +44,24 @@ The assistant asks for missing information and offers numbered event cards when 
 - Bulk mutations, recurring-event generation, external invitations, reminders and general-purpose conversations are outside the supported command set.
 
 Deterministic commands run locally without a model or network request. Explicit semantic search requests can use the optional local sentence embedding model. Neither workflow requires an LLM or API key.
+
+## Optional OpenRouter AI mode
+
+Basic mode is the default and works without an API key. To use AI mode:
+
+1. Open **AI settings** in the header.
+2. Create an API key in your [OpenRouter account](https://openrouter.ai/keys) and enter it in the password field.
+3. Select **Save key**, then **Test connection**. The test authenticates against the key information endpoint and requests no completion.
+4. Choose a verified free text model from the dynamically refreshed list. The default is [openrouter/free](https://openrouter.ai/openrouter/free).
+5. Read the data-sharing notice and select **Enable AI mode**. Use **Switch to Basic mode** at any time. Remove the key in AI settings to disconnect.
+
+The app calls OpenRouter's [chat completions API](https://openrouter.ai/docs/quickstart) directly from the browser. It verifies the selected free router or `:free` variant against the current public model catalog before every completion, uses a [zero-price provider ceiling](https://openrouter.ai/docs/guides/routing/provider-selection) for prompt, completion, request and image charges, and supplies no paid fallback models. Model availability, free quotas and supported features may change. If no compatible free route is available, AI falls back to Basic mode. Browser CORS was verified with a public catalog request, key/chat preflights from a GitHub Pages origin, and browser-readable HTTP 401 responses using an intentionally invalid token. Authenticated completions require the user's own key.
+
+AI mode uses function tools when the model advertises their support, or validated JSON commands for text models without tools. The conversation planner can ask for clarification, search for an existing event, request selection among ambiguous matches and propose calendar mutations. It uses actual local service results for summaries and cards. A single unambiguous lookup can be followed by one extra model request to prepare a change. Every create, update and delete still requires the local confirmation buttons or an explicit confirmation response. Undo also uses the shared local history. Free-model limitations or invalid model output can produce a Basic-mode fallback or require rephrasing.
+
+**Privacy and key handling:** AI mode sends your prompts, bounded recent AI conversation text and relevant event information to OpenRouter and the selected model provider. The app does not transmit your entire calendar upfront. Read operations and selected event context are kept limited, and imported event text is treated as untrusted data. Review [OpenRouter’s privacy policy](https://openrouter.ai/privacy) and your provider/account privacy settings before using AI mode on sensitive events. Calendar data and semantic embeddings remain stored locally.
+
+API keys are kept in page memory only and removed on reload or when the user selects **Remove API key**. Page scripts, browser extensions or development tools with access to the page could read a key while it is connected. The app offers no storage-based key persistence. Switching modes starts a fresh conversation and clears pending confirmations while preserving local events and shared undo history. Requests support cancellation with **Stop request** and a 45-second timeout per API call. Authenticated inference is optional, and the automated tests mock OpenRouter without credentials or inference credits.
 
 ## Local semantic search
 
@@ -60,13 +78,13 @@ Enter a concept in the calendar search field and select **Search by meaning**. R
 | Public model assets      | Approximately 23 MB for [quantized weights](https://huggingface.co/Xenova/all-MiniLM-L6-v2/blob/751bff37182d3f1213fa05d7196b954e230abad9/onnx/model_quantized.onnx), plus approximately 0.7 MB tokenizer and small configuration files           |
 | Runtime                  | Transformers.js 3.8.1 and single-threaded CPU/WASM inside a Web Worker. The site also serves the approximately 21.6 MB uncompressed WASM asset and worker JavaScript on first semantic use. Transfer sizes depend on static hosting compression. |
 
-The model is loaded only when a user explicitly requests semantic search. Download and loading progress is visible in the search tools and assistant. The worker downloads public model files from the pinned Hugging Face repository and loads runtime assets from the same static site. Event text and queries are passed only to the local worker for inference. See the [Transformers.js pipeline documentation](https://huggingface.co/docs/transformers.js/v3.8.1/pipelines) for runtime details.
+The model is loaded only when a user explicitly requests semantic search. Download and loading progress is visible in the search tools and assistant. The worker downloads public model files from the pinned Hugging Face repository and loads runtime assets from the same static site. Embedding inference passes event text and queries to the local worker. The calendar sidebar and Basic mode semantic searches stay local; prompts explicitly sent in AI mode are subject to the OpenRouter privacy boundary described above. See the [Transformers.js pipeline documentation](https://huggingface.co/docs/transformers.js/v3.8.1/pipelines) for runtime details.
 
 The app stores model files in an application-specific Cache Storage cache and event vectors in IndexedDB. Each vector is keyed by event ID, a SHA-256 fingerprint of title, description, category and tags, and a model/text-format version. Edits, imports, deletion, undo and cross-tab calendar updates reconcile existing vectors without loading the model. Date and time changes apply immediately to filtering and reuse vectors when embedded content is unchanged.
 
 Open **Semantic model settings** and uncheck **Enable semantic search** to disable model use without removing its cache. **Clear model and embeddings** disables semantic search, terminates the worker and deletes the app-managed caches. Re-enable semantic search to use it again. Browser-managed HTTP caching of static assets is controlled by the browser. If model loading or inference fails, DayPilot reports the failure and shows keyword matches instead. If IndexedDB is unavailable, semantic search can still run without persistent vector caching where Web Crypto and the worker are supported.
 
-Semantic retrieval returns up to ten candidates with cosine similarity of at least 0.2. This is an uncalibrated retrieval heuristic. Results can contain unrelated events or miss relevant ones, especially with short or unusual descriptions, and the model may truncate very long inputs. The assistant uses semantic retrieval for explicit related-event searches; existing deterministic mutation and scheduling rules remain in effect.
+Semantic retrieval returns up to ten candidates with cosine similarity of at least 0.2. This is an uncalibrated retrieval heuristic. Results can contain unrelated events or miss relevant ones, especially with short or unusual descriptions, and the model may truncate very long inputs. Both assistant modes can request semantic retrieval; the local worker performs embedding inference and the command registry preserves the calendar mutation and scheduling safeguards.
 
 ### Evaluate retrieval
 
@@ -121,11 +139,11 @@ The development and preview servers are local tooling. The deployed app needs on
 
 ## Technology
 
-React, strict TypeScript, Vite, Tailwind CSS, FullCalendar, Zustand, Zod, Chrono Node, Transformers.js, IndexedDB, Vitest, React Testing Library, ESLint and Prettier.
+React, strict TypeScript, Vite, Tailwind CSS, FullCalendar, Zustand, Zod, Chrono Node, Transformers.js, IndexedDB, optional OpenRouter, Vitest, React Testing Library, ESLint and Prettier.
 
 ## Privacy
 
-DayPilot keeps calendar data in browser localStorage and assistant conversations in page memory. Deterministic commands require no network access after the application loads. Optional semantic search downloads public model assets and performs all inference locally. No event text or queries are transmitted externally. No accounts, backend services, cloud storage or API keys are required.
+DayPilot keeps calendar data in browser localStorage and assistant conversations in page memory. Deterministic commands require no network access after the application loads. Optional semantic search downloads public model assets and performs all inference locally. Basic mode and the calendar sidebar keep event text and queries on the device. Optional AI mode sends prompts and relevant event information to OpenRouter and its model provider after explicit enablement. Calendar persistence stays local. DayPilot requires no application accounts, backend services or cloud storage, and Basic mode requires no API key.
 
 ## Project documentation
 
