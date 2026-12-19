@@ -5,6 +5,8 @@ import {
   type EventInput,
 } from '../../calendar/domain/event';
 import { addDays } from '../../calendar/domain/dates';
+import { ModelStatus } from '../../semantic/components/ModelStatus';
+import type { SemanticStatus } from '../../semantic/domain/SemanticSearch';
 import type {
   AssistantEngine,
   AssistantInput,
@@ -15,6 +17,7 @@ interface Props {
   expanded: boolean;
   onToggle: () => void;
   engine: AssistantEngine;
+  semanticStatus: SemanticStatus;
   onEdit: (id: string) => void;
 }
 
@@ -26,6 +29,7 @@ const prompts = [
   'What events do I have next week?',
   'When am I free tomorrow afternoon?',
   'Check conflicts tomorrow',
+  'Find events related to career development',
 ];
 
 function dateLabel(date: string) {
@@ -127,7 +131,13 @@ function labelFor(input: AssistantInput): string {
   }
 }
 
-export function AssistantPanel({ expanded, onToggle, engine, onEdit }: Props) {
+export function AssistantPanel({
+  expanded,
+  onToggle,
+  engine,
+  semanticStatus,
+  onEdit,
+}: Props) {
   const [messages, setMessages] = useState<Message[]>([
     {
       role: 'assistant',
@@ -359,11 +369,16 @@ export function AssistantPanel({ expanded, onToggle, engine, onEdit }: Props) {
               </div>
             );
           })}
-          {busy && (
-            <p className="muted text-xs" role="status">
-              Working…
-            </p>
-          )}
+          {busy &&
+            (['loading', 'downloading', 'searching'].includes(
+              semanticStatus.phase,
+            ) ? (
+              <ModelStatus status={semanticStatus} />
+            ) : (
+              <p className="muted text-xs" role="status">
+                Working…
+              </p>
+            ))}
         </div>
         <form className="assistant-form" onSubmit={submit}>
           <label htmlFor="assistant-input" className="sr-only">

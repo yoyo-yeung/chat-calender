@@ -26,11 +26,13 @@ export const commandRegistry = {
   search_events: z
     .strictObject({
       keyword: z.string(),
+      semantic: z.boolean().optional(),
       category: categorySchema.optional(),
       range: rangeSchema.optional(),
     })
     .refine(
-      ({ keyword, category }) => Boolean(keyword.trim() || category),
+      ({ keyword, category, semantic }) =>
+        Boolean(keyword.trim() || (!semantic && category)),
       'Provide a keyword or category.',
     ),
   check_conflicts: rangeSchema,

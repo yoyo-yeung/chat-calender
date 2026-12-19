@@ -44,6 +44,7 @@ export type Draft =
   | {
       intent: 'search';
       keyword: string;
+      semantic?: boolean;
       category?: Category;
       when?: DateSelection;
     };
@@ -70,6 +71,12 @@ export function classifyIntent(text: string): Intent {
     return 'update';
   if (/^(?:delete|remove|cancel)\b/i.test(input)) return 'delete';
   if (
+    /^(?:semantic search\b|(?:find|search(?: for)?|look for)\b.*\b(?:events?|appointments?)\s+(?:related to|similar to|about)\b)/i.test(
+      input,
+    )
+  )
+    return 'search';
+  if (
     /^(?:when (?:am i|will i be) (?:free|available)|(?:find|show|list|check)\b.*\b(?:free (?:time|slots?)|available (?:time|slots?)|availability|free\b.*\bslots?|available\b.*\bslots?)|(?:am i|is there)\b.*\b(?:free|available)|(?:my )?availability\b)/i.test(
       input,
     )
@@ -88,7 +95,10 @@ export function classifyIntent(text: string): Intent {
     )
   )
     return 'summary';
-  if (/^(?:find|search(?: for)?|look for)\b/i.test(input)) return 'search';
+  if (
+    /^(?:find|search(?: for)?|look for|semantic search(?: for)?)\b/i.test(input)
+  )
+    return 'search';
   if (
     /^(?:what (?:events|appointments|meetings|do i have)|which (?:events|appointments|meetings)|what(?:'s| is) (?:scheduled|on (?:my|the) (?:calendar|schedule)|my (?:schedule|calendar))|(?:show|list|get|retrieve)\b.*\b(?:events?|appointments?|meetings?|schedule|calendar)|events)\b/i.test(
       input,
@@ -198,19 +208,36 @@ export function parseDraft(input: string, now: Date): Draft | null {
   const { when, remainder } = extractDate(noDuration, now);
   if (intent === 'search') {
     const body = remainder
-      .replace(/^(?:find|search(?: for)?|look for)\b\s*/i, '')
+      .replace(
+        /^(?:find|search(?: for)?|look for|semantic search(?: for)?)\b\s*/i,
+        '',
+      )
       .replace(/^all\b\s*/i, '');
     const { category, remainder: query } = categoryFrom(body);
+    const related =
+      /^(?:my\s+|the\s+)?(?:(personal|work|health|study|other)\s+)?(?:events?|appointments?)\s+(?:related to|similar to|about)\s*(.*)$/i.exec(
+        query.trim(),
+      );
+    const semantic = Boolean(related) || /^semantic search\b/i.test(text);
     const keyword = cleanTitle(
-      cleanTitle(query).replace(/\b(?:events?|appointments?)\s*$/i, ''),
+      cleanTitle(related ? related[2] : query).replace(
+        /\b(?:events?|appointments?)\s*$/i,
+        '',
+      ),
     );
     const exactCategory = categorySchema.safeParse(keyword.toLowerCase());
+    const relatedCategory = related?.[1]
+      ? categorySchema.parse(related[1].toLowerCase())
+      : undefined;
     return {
       intent,
       when,
+      semantic,
       category:
-        category ?? (exactCategory.success ? exactCategory.data : undefined),
-      keyword: exactCategory.success ? '' : keyword,
+        category ??
+        relatedCategory ??
+        (!semantic && exactCategory.success ? exactCategory.data : undefined),
+      keyword: !semantic && exactCategory.success ? '' : keyword,
     };
   }
   return { intent, when, duration };

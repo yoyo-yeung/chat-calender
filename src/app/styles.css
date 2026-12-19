@@ -391,7 +391,7 @@ input:disabled {
   font-weight: 550;
 }
 
-.sidebar input:not([type='radio']),
+.sidebar input:not([type='radio']):not([type='checkbox']),
 .editor-form input:not([type='checkbox']),
 .editor-form select,
 .editor-form textarea {
@@ -1170,4 +1170,51 @@ input[type='checkbox'] {
   .daypilot button {
     transition: none;
   }
+}
+
+.semantic-controls {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 0.65rem;
+}
+
+.semantic-controls .checkbox-label {
+  font-size: 0.73rem;
+}
+
+.semantic-controls .secondary-button {
+  font-size: 0.73rem;
+  white-space: normal;
+}
+
+.semantic-status {
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--line);
+  border-radius: 0.4rem;
+  background: var(--subtle);
+  color: var(--muted);
+  font-size: 0.72rem;
+  overflow-wrap: anywhere;
+}
+
+.semantic-file {
+  margin-top: 0.25rem;
+  font-size: 0.65rem;
+}
+
+.semantic-status progress {
+  width: 100%;
+  height: 0.5rem;
+  accent-color: var(--accent);
+}
+
+.semantic-settings {
+  padding: 0.5rem 0.1rem 0;
+  min-width: 0;
+}
+.semantic-settings .checkbox-label {
+  margin-top: 0.6rem;
+}
+.semantic-settings .secondary-button {
+  margin-top: 0.6rem;
 }

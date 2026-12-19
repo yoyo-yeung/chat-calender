@@ -17,6 +17,11 @@ src/
     assistant/
       components/          Collapsible conversation and result cards
       domain/              Assistant engine, intent rules, dates and command registry
+    semantic/
+      domain/              Search coordination, ranking, model and evaluation fixture
+      persistence/         IndexedDB embedding cache
+      worker/              Lazy Transformers.js inference worker and client
+      components/          Shared model progress indicator
   test/                    Shared component test setup
 ```
 
@@ -28,6 +33,12 @@ flowchart TD
     Chat[Assistant presentation] --> Engine[Rule-based assistant engine]
     Engine --> Validation[Zod command registry]
     Validation --> Service[Calendar service]
+    Validation -->|Explicit conceptual search| Semantic[Semantic search]
+    UI --> Semantic
+    Semantic --> Service
+    Semantic --> Embeddings[(IndexedDB vectors)]
+    Semantic --> Worker[Transformers.js Web Worker]
+    Worker --> ModelCache[(Model asset cache)]
     Engine -->|Refresh after mutations| State
     State --> Service
     Service --> Repository[Event repository]
@@ -59,7 +70,17 @@ The assistant implements `AssistantEngine`, which accepts text, selection, confi
 
 The shared command registry validates arguments through Zod and dispatches operations to the same CalendarService instance used by the Zustand store. The engine performs no direct storage operations. Confirmed mutations refresh the store immediately. Updates and deletion compare the current event against the preview snapshot before executing. Creation and updates recheck overlaps before confirmation, and undo checks for intervening edits before reversing a mutation. Deleted events are restored using the validated import path, preserving their IDs.
 
-Conflict pairs and free-slot calculation live in CalendarService and share its event interval semantics, including all-day boundaries. Conversation content and undo history are held in memory. The assistant uses bundled JavaScript and does not make network requests.
+Conflict pairs and free-slot calculation live in CalendarService and share its event interval semantics, including all-day boundaries. Conversation content and undo history are held in memory. Deterministic assistant requests use bundled JavaScript without network requests. Explicit conceptual searches use the validated search command and the semantic retrieval provider.
+
+## Local semantic retrieval
+
+Calendar search and explicit semantic requests from the assistant share `SemanticSearch`. The service reads calendar events from CalendarService and uses its existing category and interval semantics to filter candidates before inference. An explicit semantic request first embeds the query and embeds only candidate events whose cached vectors are missing or stale. It ranks vectors by cosine similarity and returns current event records in relevance order. Keyword search remains the default and the fallback for model errors and disabled semantic retrieval.
+
+`WorkerEmbedder` creates a module Web Worker only on the first embedding request. The worker serialises inference through a single Transformers.js feature-extraction pipeline. The pinned [all-MiniLM-L6-v2 ONNX model](https://huggingface.co/Xenova/all-MiniLM-L6-v2/tree/751bff37182d3f1213fa05d7196b954e230abad9) (Apache-2.0, q8, approximately 24 MB including tokenizer/config) produces normalised 384-dimensional vectors. The worker uses single-threaded WASM to remain compatible with static sites without special cross-origin isolation headers. Vite emits the worker, matching WASM binary and module as separate static assets. Public weight and tokenizer requests are made by the model loader; event and query text are used only in worker memory.
+
+IndexedDB stores vectors under event IDs with a SHA-256 fingerprint of embedded fields and a version string including the model revision, precision, pooling and text representation. A store subscription reconciles vectors after each valid calendar reload, including edits, deletion, undo, imports and storage events from other tabs. Reconciliation never requires the model. Cache reads independently validate version, fingerprint and vector dimensions. Cache operations are serialised within a tab, and search results and writes are checked against the current calendar snapshot to discard stale inference. If the calendar changes during inference, the service retries or returns current keyword results. Date-only changes reuse vectors but affect candidate filtering.
+
+The user can disable semantic retrieval and stop the worker without deleting its cache. Clearing semantic data disables retrieval, stops pending inference, clears the IndexedDB vectors and deletes only the app-owned model asset Cache Storage cache. The preference is stored locally and propagated across open tabs. Cache Storage and IndexedDB are browser-scoped; simultaneous writes in multiple tabs are subject to browser storage concurrency, and content/version validation prevents stale vectors from being reused.
 
 ## Future optional model inference
 
@@ -71,8 +92,8 @@ A future engine may propose typed calendar commands through the same interface a
 
 Vite uses a relative base path (`./`) to support GitHub Pages repository paths and root hosting. The build output in `dist/` contains the application assets. The app currently uses a single page and needs no server routes. If navigation is introduced, use hash-based routing or another approach compatible with static hosting.
 
-Development and test tools run locally under Node.js. The deployed application runs in a browser without a backend or API credentials. No external runtime services are needed.
+Development and test tools run locally under Node.js. The deployed application runs in a browser without a backend or API credentials. No remote inference services are needed. Optional semantic retrieval downloads public model assets on first use.
 
 ## Testing
 
-Vitest covers calendar domain operations, validation, persistence, backups, range queries, overlap detection, assistant intent and date extraction, clarification, confirmation and undo. Assistant tests use an injected reference date and UTC timezone. React Testing Library and jsdom exercise rendering, keyboard navigation and manual event workflows. Real-browser testing remains useful for responsive layout, native dialogs, storage behaviour and future local model execution.
+Vitest covers calendar domain operations, validation, persistence, backups, range queries, overlap detection, assistant intent and date extraction, clarification, confirmation and undo. Assistant tests use an injected reference date and UTC timezone. React Testing Library and jsdom exercise rendering, keyboard navigation and manual event workflows. Semantic tests mock inference and exercise cosine ranking, category/date filters, IndexedDB reconciliation, stale in-flight work, fallback and assistant integration. The optional evaluation script runs the pinned model on synthetic labelled events and reports Recall@K. Real-browser checks verify worker execution and public asset loading.

@@ -2,14 +2,14 @@
 
 DayPilot is a local-first personal calendar with visual scheduling and a deterministic browser-based conversational assistant.
 
-DayPilot includes manual calendar management with month, week and day views, date navigation, event editing, keyword search, category filters, light and dark themes, and browser-local persistence. The assistant uses Chrono Node and deterministic rules to interpret calendar requests entirely in the browser.
+DayPilot includes manual calendar management with month, week and day views, date navigation, event editing, keyword search, category filters, light and dark themes, and browser-local persistence. The assistant uses Chrono Node and deterministic rules to interpret calendar requests entirely in the browser. Local semantic retrieval also finds conceptually related events using Transformers.js.
 
 ## Calendar features
 
 - Create, edit and delete events using the event editor. Select an event on the calendar or in the event list to edit it.
 - Add titles, descriptions, locations, tags, categories and timed or all-day dates.
 - Navigate using the previous and next arrows, Today button or date picker.
-- Search titles, descriptions, locations, categories and tags, and filter by category.
+- Search titles, descriptions, locations, categories and tags, filter by category and date range, or use semantic search.
 - Load an optional sample calendar when your calendar is empty.
 - Export versioned JSON backups and import them into the calendar. Imports merge events and reject malformed data or duplicate IDs as a whole.
 
@@ -26,6 +26,7 @@ Open the DayPilot assistant alongside the calendar and try the suggested prompts
 | Retrieve             | What events do I have next week?                                 |
 | Search               | Find all my interview events                                     |
 | Search by category   | Find work events                                                 |
+| Semantic search      | Find events related to career development                        |
 | Summarise            | Summarise my events next week                                    |
 | Conflicts            | Check conflicts tomorrow                                         |
 | Availability         | When am I free tomorrow afternoon?                               |
@@ -42,7 +43,42 @@ The assistant asks for missing information and offers numbered event cards when 
 - Conversation history, selected events, pending confirmations and assistant undo history are held in memory for the current page session. Undo applies to assistant operations, checks for intervening edits and preserves existing event IDs.
 - Bulk mutations, recurring-event generation, external invitations, reminders and general-purpose conversations are outside the supported command set.
 
-All parsing and execution run locally using deterministic JavaScript. The assistant requires no LLM, API key, model download or runtime network request.
+Deterministic commands run locally without a model or network request. Explicit semantic search requests can use the optional local sentence embedding model. Neither workflow requires an LLM or API key.
+
+## Local semantic search
+
+Enter a concept in the calendar search field and select **Search by meaning**. Results are ranked by cosine similarity and appear in the event list and calendar. The date-range and category filters apply to keyword and semantic search. You can also ask the assistant to “Find events related to career development” or “Find work events related to career development next week”. Ordinary keyword searches continue to work immediately.
+
+### Model and downloads
+
+| Item                     | Details                                                                                                                                                                                                                                          |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Model                    | [Xenova/all-MiniLM-L6-v2](https://huggingface.co/Xenova/all-MiniLM-L6-v2), ONNX conversion of [sentence-transformers/all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2)                                            |
+| Licence                  | Apache-2.0, as listed on the model card                                                                                                                                                                                                          |
+| Revision                 | [751bff37182d3f1213fa05d7196b954e230abad9](https://huggingface.co/Xenova/all-MiniLM-L6-v2/tree/751bff37182d3f1213fa05d7196b954e230abad9)                                                                                                         |
+| Precision and embeddings | q8 quantized ONNX, mean pooling and L2 normalisation, 384 dimensions                                                                                                                                                                             |
+| Public model assets      | Approximately 23 MB for [quantized weights](https://huggingface.co/Xenova/all-MiniLM-L6-v2/blob/751bff37182d3f1213fa05d7196b954e230abad9/onnx/model_quantized.onnx), plus approximately 0.7 MB tokenizer and small configuration files           |
+| Runtime                  | Transformers.js 3.8.1 and single-threaded CPU/WASM inside a Web Worker. The site also serves the approximately 21.6 MB uncompressed WASM asset and worker JavaScript on first semantic use. Transfer sizes depend on static hosting compression. |
+
+The model is loaded only when a user explicitly requests semantic search. Download and loading progress is visible in the search tools and assistant. The worker downloads public model files from the pinned Hugging Face repository and loads runtime assets from the same static site. Event text and queries are passed only to the local worker for inference. See the [Transformers.js pipeline documentation](https://huggingface.co/docs/transformers.js/v3.8.1/pipelines) for runtime details.
+
+The app stores model files in an application-specific Cache Storage cache and event vectors in IndexedDB. Each vector is keyed by event ID, a SHA-256 fingerprint of title, description, category and tags, and a model/text-format version. Edits, imports, deletion, undo and cross-tab calendar updates reconcile existing vectors without loading the model. Date and time changes apply immediately to filtering and reuse vectors when embedded content is unchanged.
+
+Open **Semantic model settings** and uncheck **Enable semantic search** to disable model use without removing its cache. **Clear model and embeddings** disables semantic search, terminates the worker and deletes the app-managed caches. Re-enable semantic search to use it again. Browser-managed HTTP caching of static assets is controlled by the browser. If model loading or inference fails, DayPilot reports the failure and shows keyword matches instead. If IndexedDB is unavailable, semantic search can still run without persistent vector caching where Web Crypto and the worker are supported.
+
+Semantic retrieval returns up to ten candidates with cosine similarity of at least 0.2. This is an uncalibrated retrieval heuristic. Results can contain unrelated events or miss relevant ones, especially with short or unusual descriptions, and the model may truncate very long inputs. The assistant uses semantic retrieval for explicit related-event searches; existing deterministic mutation and scheduling rules remain in effect.
+
+### Evaluate retrieval
+
+The synthetic evaluation dataset includes twelve fictional events and five queries with hand-labelled relevant event IDs in [evaluationDataset.ts](src/features/semantic/domain/evaluationDataset.ts). Automated tests use mocked inference and check ranking, filtering, cache invalidation, deletion, fallback and integration.
+
+To run the actual pinned model locally against that fixture:
+
+```bash
+npm run evaluate:semantic -- 5
+```
+
+The optional Node.js script downloads only public model assets into a temporary directory and reports per-query and mean Recall@K using the top K ranked items without the UI similarity threshold. A local run of this fixture retrieved all labelled relevant IDs in the top five for all five queries (mean Recall@5 of 1.000). The fixture is intentionally small and this result does not estimate performance on real calendars.
 
 ## Local data and dates
 
@@ -85,11 +121,11 @@ The development and preview servers are local tooling. The deployed app needs on
 
 ## Technology
 
-React, strict TypeScript, Vite, Tailwind CSS, FullCalendar, Zustand, Zod, Chrono Node, Vitest, React Testing Library, ESLint and Prettier.
+React, strict TypeScript, Vite, Tailwind CSS, FullCalendar, Zustand, Zod, Chrono Node, Transformers.js, IndexedDB, Vitest, React Testing Library, ESLint and Prettier.
 
 ## Privacy
 
-DayPilot keeps calendar data in browser localStorage and assistant conversations in page memory. Existing assistant functionality runs without a network connection after the application assets are loaded. Future optional model-based inference must run in the browser. No accounts, backend services, cloud storage or API keys are required.
+DayPilot keeps calendar data in browser localStorage and assistant conversations in page memory. Deterministic commands require no network access after the application loads. Optional semantic search downloads public model assets and performs all inference locally. No event text or queries are transmitted externally. No accounts, backend services, cloud storage or API keys are required.
 
 ## Project documentation
 

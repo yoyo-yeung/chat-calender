@@ -32,14 +32,21 @@
 - Clarify ambiguous requests, preview mutations, require confirmation and provide guarded undo.
 - Test deterministic date parsing, conversation behaviour and consistency between both interfaces.
 
-## 5. Optional browser-based model inference
+## 5. Local semantic retrieval — complete
+
+- Run a pinned sentence embedding model in a local Web Worker with lazy loading.
+- Add cosine ranking, category and date-range filters, and persistent IndexedDB embeddings with invalidation and deletion.
+- Integrate explicit semantic searches into the sidebar and assistant, with local asset controls and keyword fallback.
+- Add a synthetic retrieval evaluation dataset and optional Recall@K script.
+
+## 6. Optional browser-based LLM inference
 
 - Evaluate local models for browser compatibility and calendar command quality.
 - Implement public model asset downloading, caching and progress feedback.
 - Run inference locally and handle unsupported devices and resource limits.
 - Reuse the assistant engine interface and validated command registry.
 
-## 6. Release hardening
+## 7. Release hardening
 
 - Verify browser compatibility, responsiveness and accessibility.
 - Evaluate offline application loading and model asset caching.

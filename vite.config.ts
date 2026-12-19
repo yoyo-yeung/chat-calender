@@ -6,6 +6,7 @@ if (process.env.VITEST) process.env.TZ = 'UTC';
 
 export default defineConfig({
   base: './',
+  worker: { format: 'es' },
   plugins: [react(), tailwindcss()],
   test: {
     environment: 'jsdom',

@@ -6,6 +6,7 @@ import { commandSchema, executeCommand } from './commands';
 import { dateRange, extractDate } from './dates';
 import { classifyIntent, parseDraft } from './intent';
 import { RuleBasedAssistantEngine } from './RuleBasedAssistantEngine';
+import type { AssistantInput } from './AssistantEngine';
 
 const now = new Date('2026-12-19T09:00:00Z');
 
@@ -27,7 +28,15 @@ function fixture() {
     },
     () => new Date(now),
   );
-  const send = (text: string) => engine.handle({ type: 'text', text });
+  const syncEngine = {
+    handle(input: AssistantInput) {
+      const response = engine.handle(input);
+      if (response instanceof Promise)
+        throw new Error('Unexpected async response.');
+      return response;
+    },
+  };
+  const send = (text: string) => syncEngine.handle({ type: 'text', text });
   const seed = (
     title: string,
     start = '2026-12-20T12:00:00Z',
@@ -44,7 +53,7 @@ function fixture() {
       category: 'personal',
       ...extra,
     });
-  return { calendar, engine, send, seed, changes: () => changes };
+  return { calendar, engine: syncEngine, send, seed, changes: () => changes };
 }
 
 describe('intent classification and date extraction', () => {

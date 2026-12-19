@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { useStore } from 'zustand';
 import type FullCalendar from '@fullcalendar/react';
 import { AssistantPanel } from '../features/assistant/components/AssistantPanel';
@@ -7,7 +13,7 @@ import { CalendarPanel } from '../features/calendar/components/CalendarPanel';
 import { CalendarSidebar } from '../features/calendar/components/CalendarSidebar';
 import { EventEditor } from '../features/calendar/components/EventEditor';
 import { filterEvents } from '../features/calendar/domain/CalendarService';
-import { localDate } from '../features/calendar/domain/dates';
+import { addDays, localDate } from '../features/calendar/domain/dates';
 import {
   errorMessage,
   type CalendarEvent,
@@ -15,6 +21,30 @@ import {
 } from '../features/calendar/domain/event';
 import { STORAGE_KEY } from '../features/calendar/persistence/LocalStorageEventRepository';
 import { createCalendarStore } from '../features/calendar/state/calendarStore';
+import {
+  filterCandidates,
+  searchRangeSchema,
+  SemanticSearch,
+  type SemanticQuery,
+  type SemanticResult,
+} from '../features/semantic/domain/SemanticSearch';
+import { SEMANTIC_PREFERENCE_KEY } from '../features/semantic/domain/model';
+
+function semanticEnabled() {
+  try {
+    return localStorage.getItem(SEMANTIC_PREFERENCE_KEY) !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+function saveSemanticPreference(enabled: boolean) {
+  try {
+    localStorage.setItem(SEMANTIC_PREFERENCE_KEY, String(enabled));
+  } catch {
+    /* Calendar search still works when settings storage is unavailable. */
+  }
+}
 
 function downloadJson(data: string, filename: string) {
   const url = URL.createObjectURL(
@@ -30,10 +60,20 @@ function downloadJson(data: string, filename: string) {
 export function App() {
   const [store] = useState(createCalendarStore);
   const calendar = useStore(store);
+  const [semantic] = useState(
+    () => new SemanticSearch(store.getState().service, semanticEnabled()),
+  );
+  const semanticStatus = useSyncExternalStore(
+    semantic.subscribe,
+    semantic.getSnapshot,
+  );
   const [assistant] = useState(
     () =>
-      new RuleBasedAssistantEngine(store.getState().service, () =>
-        store.getState().reload(),
+      new RuleBasedAssistantEngine(
+        store.getState().service,
+        () => store.getState().reload(),
+        undefined,
+        semantic,
       ),
   );
   const calendarRef = useRef<FullCalendar>(null);
@@ -41,6 +81,15 @@ export function App() {
   const [assistantOpen, setAssistantOpen] = useState(true);
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<Category | 'all'>('all');
+  const [dateFilter, setDateFilter] = useState({ from: '', through: '' });
+  const [semanticActive, setSemanticActive] = useState(false);
+  const [searchAttempt, setSearchAttempt] = useState(0);
+  const [semanticRun, setSemanticRun] = useState<{
+    criteria: SemanticQuery;
+    snapshot: CalendarEvent[];
+    attempt: number;
+    result: SemanticResult;
+  } | null>(null);
   const [editor, setEditor] = useState<{
     event?: CalendarEvent;
     date: Date;
@@ -50,17 +99,132 @@ export function App() {
   const [dark, setDark] = useState(
     () => window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false,
   );
-  const visibleEvents = filterEvents(calendar.events, query, category);
   const blocked = calendar.storageError !== null;
+  const rangeFilter = useMemo(() => {
+    const { from, through } = dateFilter;
+    if (!from && !through) return {};
+    if (!from || !through)
+      return { error: 'Choose both dates to filter by date range.' };
+    if (from > through)
+      return { error: 'The through date must be on or after the from date.' };
+    const start = new Date(from + 'T00:00:00');
+    const end = new Date(addDays(through, 1) + 'T00:00:00');
+    if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()))
+      return { error: 'Enter valid calendar dates.' };
+    const range = searchRangeSchema.safeParse({
+      start: start.toISOString(),
+      end: end.toISOString(),
+    });
+    return range.success
+      ? { range: range.data }
+      : { error: 'Enter a valid date range.' };
+  }, [dateFilter]);
+  const criteria = useMemo<SemanticQuery>(
+    () => ({
+      keyword: query.trim(),
+      category: category === 'all' ? undefined : category,
+      range: rangeFilter.range,
+    }),
+    [query, category, rangeFilter],
+  );
+  const useSemantic =
+    semanticActive &&
+    semanticStatus.enabled &&
+    Boolean(criteria.keyword) &&
+    !rangeFilter.error &&
+    !blocked;
+  const currentRun =
+    useSemantic &&
+    semanticRun?.criteria === criteria &&
+    semanticRun.snapshot === calendar.events &&
+    semanticRun.attempt === searchAttempt
+      ? semanticRun.result
+      : undefined;
+  const keywordEvents = filterEvents(
+    filterCandidates(calendar.events, criteria),
+    query,
+    'all',
+  );
+  const visibleEvents = currentRun?.events ?? keywordEvents;
+
+  useEffect(() => {
+    const sync = () => {
+      const state = store.getState();
+      if (!state.storageError) void semantic.sync(state.events);
+    };
+    sync();
+    const unsubscribe = store.subscribe((state, previous) => {
+      if (state.events !== previous.events && !state.storageError) sync();
+    });
+    return () => {
+      unsubscribe();
+      semantic.stop();
+    };
+  }, [store, semantic]);
+
+  useEffect(() => {
+    if (!useSemantic) return;
+    let cancelled = false;
+    const snapshot = calendar.events;
+    void semantic
+      .search(criteria)
+      .then((result) => {
+        if (!cancelled)
+          setSemanticRun({
+            criteria,
+            snapshot,
+            attempt: searchAttempt,
+            result,
+          });
+      })
+      .catch((failure) => {
+        if (!cancelled) {
+          setSemanticRun({
+            criteria,
+            snapshot,
+            attempt: searchAttempt,
+            result: {
+              mode: 'keyword',
+              events: filterEvents(
+                filterCandidates(snapshot, criteria),
+                criteria.keyword,
+                'all',
+              ),
+              note: errorMessage(failure),
+            },
+          });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [useSemantic, criteria, searchAttempt, calendar.events, semantic]);
+
+  function toggleSemantic(enabled: boolean) {
+    semantic.setEnabled(enabled);
+    saveSemanticPreference(enabled);
+    if (!enabled) setSemanticActive(false);
+  }
+
+  function clearSemantic() {
+    setSemanticActive(false);
+    saveSemanticPreference(false);
+    void semantic.clear();
+  }
 
   useEffect(() => {
     function onStorage(event: StorageEvent) {
       if (event.key === STORAGE_KEY || event.key === null)
         store.getState().reload();
+      if (event.key === SEMANTIC_PREFERENCE_KEY || event.key === null) {
+        const enabled = semanticEnabled();
+        semantic.setEnabled(enabled);
+        if (!enabled) setSemanticActive(false);
+      }
     }
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
-  }, [store]);
+  }, [store, semantic]);
 
   useEffect(() => {
     calendarRef.current?.getApi().updateSize();
@@ -168,8 +332,26 @@ export function App() {
         <CalendarSidebar
           query={query}
           category={category}
-          onQuery={setQuery}
+          onQuery={(value) => {
+            setQuery(value);
+            setSemanticActive(false);
+          }}
           onCategory={setCategory}
+          dateFilter={dateFilter}
+          onDateFilter={setDateFilter}
+          rangeError={rangeFilter.error}
+          semanticStatus={semanticStatus}
+          semanticActive={useSemantic}
+          semanticPending={useSemantic && !currentRun}
+          semanticRanked={currentRun?.mode === 'semantic'}
+          semanticNote={currentRun?.note}
+          onSemanticSearch={() => {
+            setSemanticActive(true);
+            setSearchAttempt((attempt) => attempt + 1);
+          }}
+          onKeywordSearch={() => setSemanticActive(false)}
+          onToggleSemantic={toggleSemantic}
+          onClearSemantic={clearSemantic}
           events={visibleEvents}
           blocked={blocked}
           onCreate={createEvent}
@@ -204,6 +386,7 @@ export function App() {
         <AssistantPanel
           expanded={assistantOpen}
           engine={assistant}
+          semanticStatus={semanticStatus}
           onEdit={(id) => {
             const event = store
               .getState()

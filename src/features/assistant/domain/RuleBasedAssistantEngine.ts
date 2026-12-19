@@ -1,3 +1,4 @@
+import type { SemanticSearchProvider } from '../../semantic/domain/SemanticSearch';
 import type { CalendarService } from '../../calendar/domain/CalendarService';
 import { addDays, localDate, localDateTime } from '../../calendar/domain/dates';
 import {
@@ -159,9 +160,10 @@ export class RuleBasedAssistantEngine implements AssistantEngine {
     private readonly calendar: CalendarService,
     private readonly onMutation: () => void = () => {},
     private readonly now: () => Date = () => new Date(),
+    private readonly semanticSearch?: SemanticSearchProvider,
   ) {}
 
-  handle(input: AssistantInput): AssistantReply {
+  handle(input: AssistantInput): AssistantReply | Promise<AssistantReply> {
     try {
       switch (input.type) {
         case 'confirm':
@@ -201,7 +203,7 @@ export class RuleBasedAssistantEngine implements AssistantEngine {
     };
   }
 
-  private handleText(text: string): AssistantReply {
+  private handleText(text: string): AssistantReply | Promise<AssistantReply> {
     if (!text) return this.reply('Enter a calendar request.');
     const control = text.toLowerCase().replace(/[.!?]+$/, '');
     if (/^(?:yes|confirm|yes,? please|confirm deletion)$/.test(control))
@@ -258,7 +260,7 @@ export class RuleBasedAssistantEngine implements AssistantEngine {
   private followUp(
     text: string,
     pending: Extract<Pending, { kind: 'followup' }>,
-  ): AssistantReply {
+  ): AssistantReply | Promise<AssistantReply> {
     const { draft, field } = pending;
     if (field === 'title' && draft.intent === 'create') {
       const title = cleanTitle(text);
@@ -295,7 +297,12 @@ export class RuleBasedAssistantEngine implements AssistantEngine {
     if (field === 'search' && draft.intent === 'search') {
       const next = parseDraft('find ' + text, this.now());
       if (next?.intent === 'search')
-        return this.advance({ ...next, when: next.when ?? draft.when });
+        return this.advance({
+          ...next,
+          semantic: draft.semantic || next.semantic,
+          category: next.category ?? draft.category,
+          when: next.when ?? draft.when,
+        });
     }
     if (field === 'when' && draft.intent !== 'delete') {
       if (/\bor\b/i.test(text))
@@ -342,7 +349,7 @@ export class RuleBasedAssistantEngine implements AssistantEngine {
     return this.reply('Please provide the requested information or cancel.');
   }
 
-  private advance(draft: Draft): AssistantReply {
+  private advance(draft: Draft): AssistantReply | Promise<AssistantReply> {
     this.pending = null;
     switch (draft.intent) {
       case 'create':
@@ -371,7 +378,7 @@ export class RuleBasedAssistantEngine implements AssistantEngine {
       case 'delete':
         return this.resolveTarget(draft);
       case 'search': {
-        if (!draft.keyword && !draft.category)
+        if (!draft.keyword && (!draft.category || draft.semantic))
           return this.ask(
             draft,
             'search',
@@ -387,6 +394,7 @@ export class RuleBasedAssistantEngine implements AssistantEngine {
           name: 'search_events',
           args: {
             keyword: draft.keyword,
+            semantic: draft.semantic,
             category: draft.category,
             range: draft.when ? dateRange(draft.when) : undefined,
           },
@@ -602,7 +610,7 @@ export class RuleBasedAssistantEngine implements AssistantEngine {
     );
   }
 
-  private select(id: string): AssistantReply {
+  private select(id: string): AssistantReply | Promise<AssistantReply> {
     if (this.pending?.kind === 'choose') {
       const { draft, choices } = this.pending;
       if (!choices.some((event) => event.id === id))
@@ -642,7 +650,38 @@ export class RuleBasedAssistantEngine implements AssistantEngine {
     });
   }
 
-  private read(command: CalendarCommand, summary = false): AssistantReply {
+  private read(
+    command: CalendarCommand,
+    summary = false,
+  ): AssistantReply | Promise<AssistantReply> {
+    if (command.name === 'search_events' && command.args.semantic) {
+      const args = commandSchema.parse(command);
+      if (args.name !== 'search_events')
+        throw new Error('Invalid search command.');
+      const { keyword, category, range } = args.args;
+      if (this.semanticSearch) {
+        return this.semanticSearch
+          .search({ keyword, category, range })
+          .then((result) => {
+            const label =
+              result.mode === 'semantic' ? 'related' : 'keyword matching';
+            const text = result.events.length
+              ? `Found ${result.events.length} ${label} event(s).`
+              : `No ${label} events found.`;
+            return this.reply([result.note, text].filter(Boolean).join(' '), {
+              events: result.events,
+            });
+          })
+          .catch((error) => this.reply(errorMessage(error)));
+      }
+      const fallback = executeCommand(this.calendar, command);
+      if (fallback.kind === 'events') {
+        return this.reply(
+          `Semantic search unavailable. Found ${fallback.events.length} keyword matching event(s).`,
+          { events: ordered(fallback.events) },
+        );
+      }
+    }
     const result = executeCommand(this.calendar, command);
     if (result.kind === 'events') {
       const events = ordered(result.events);
