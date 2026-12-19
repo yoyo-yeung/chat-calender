@@ -1,0 +1,59 @@
+@import 'tailwindcss';
+
+:root {
+  font-family: system-ui, sans-serif;
+  color: #1c2422;
+  background: #f6f7f4;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  --fc-border-color: #e7e5e4;
+  --fc-button-bg-color: #115e59;
+  --fc-button-border-color: #115e59;
+  --fc-button-hover-bg-color: #134e4a;
+  --fc-button-hover-border-color: #134e4a;
+  --fc-button-active-bg-color: #0d4742;
+  --fc-button-active-border-color: #0d4742;
+  --fc-today-bg-color: #ecfdf5;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+}
+
+:focus-visible {
+  outline: 3px solid #0f766e;
+  outline-offset: 3px;
+}
+
+.fc .fc-toolbar {
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.fc .fc-toolbar-chunk {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.fc .fc-toolbar-title {
+  font-size: 1.25rem;
+  font-weight: 600;
+}
+
+.fc .fc-button {
+  font-size: 0.875rem;
+}
+
+.fc .fc-button-group > .fc-button {
+  flex: 0 1 auto;
+}
+
+@media (max-width: 640px) {
+  .fc .fc-col-header-cell-cushion,
+  .fc .fc-daygrid-day-number {
+    font-size: 0.75rem;
+  }
+}
