@@ -1,6 +1,6 @@
 # DayPilot roadmap
 
-## 1. Foundation
+## 1. Foundation — complete
 
 - Initialise React, TypeScript, Vite and Tailwind.
 - Add FullCalendar, Zustand and Zod dependencies.
@@ -8,19 +8,21 @@
 - Configure code quality, component testing and static builds.
 - Document architecture and contribution conventions.
 
-## 2. Calendar domain and local persistence
+## 2. Calendar domain and local persistence — complete
 
 - Define event schemas and calendar date/time semantics.
 - Implement and test create, update, delete, search and retrieval operations.
-- Introduce a versioned IndexedDB repository with validation and migrations.
+- Implement a versioned localStorage repository with validation, duplicate detection and storage failure handling.
 - Connect domain operations and persistence to Zustand state.
 
-## 3. Traditional calendar workflows
+## 3. Traditional calendar workflows — complete
 
 - Render stored events in FullCalendar.
 - Add accessible event creation, editing and deletion.
 - Provide search, event details and useful empty and error states.
-- Verify persistence across reloads and time-zone edge cases.
+- Support categories, tags, locations, all-day events and date navigation.
+- Add optional sample events, light and dark themes, and JSON backup import and export.
+- Test persistence, validation, date-range queries, overlap detection and manual CRUD.
 
 ## 4. Browser-based inference
 
@@ -38,7 +40,6 @@
 
 ## 6. Release hardening
 
-- Implement local backup export and import.
 - Verify browser compatibility, responsiveness and accessibility.
 - Evaluate offline application loading and model asset caching.
 - Publish and test the static build on GitHub Pages.

@@ -28,4 +28,4 @@ DayPilot is a local-first personal calendar with a future conversational assista
 - Run `npm run typecheck`, `npm run lint`, `npm run format:check`, `npm test` and `npm run build` before submitting changes.
 - Update the architecture and roadmap when design decisions change.
 
-The initial milestone covers scaffolding and a navigable calendar shell. Calendar event management, persistence and assistant inference belong to subsequent milestones.
+The foundation and manual calendar milestones are implemented. Browser-based assistant inference and conversational calendar operations belong to subsequent milestones.

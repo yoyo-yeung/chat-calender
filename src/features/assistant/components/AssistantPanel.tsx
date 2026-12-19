@@ -1,15 +1,46 @@
-export function AssistantPanel() {
+interface Props {
+  expanded: boolean;
+  onToggle: () => void;
+}
+
+export function AssistantPanel({ expanded, onToggle }: Props) {
   return (
     <aside
       aria-labelledby="assistant-heading"
-      className="rounded-2xl border border-stone-200 bg-white p-6"
+      className="panel assistant-panel"
+      data-expanded={expanded}
     >
-      <h2 id="assistant-heading" className="text-lg font-semibold">
-        DayPilot assistant
-      </h2>
-      <div className="mt-5 rounded-xl bg-teal-50 p-4 text-sm leading-relaxed text-teal-950">
-        <p className="font-medium">Coming in a future release</p>
-        <p className="mt-2">
+      <div className="assistant-header">
+        <span aria-hidden="true" className="assistant-mark">
+          ✦
+        </span>
+        <h2
+          id="assistant-heading"
+          className={expanded ? 'assistant-title' : 'sr-only'}
+        >
+          DayPilot assistant
+        </h2>
+        <button
+          className="icon-button assistant-toggle"
+          aria-label={expanded ? 'Collapse assistant' : 'Expand assistant'}
+          aria-expanded={expanded}
+          aria-controls="assistant-content"
+          onClick={onToggle}
+        >
+          <span aria-hidden="true">{expanded ? '›' : '‹'}</span>
+        </button>
+      </div>
+      <div
+        id="assistant-content"
+        hidden={!expanded}
+        className="assistant-content"
+      >
+        <div className="assistant-illustration" aria-hidden="true">
+          <span className="assistant-bubble">✦</span>
+          <span className="assistant-orbit" />
+        </div>
+        <p className="assistant-heading">Coming in a future release</p>
+        <p className="assistant-description">
           Manage and search your schedule through conversation with an AI model
           running in your browser.
         </p>
