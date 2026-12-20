@@ -1,9 +1,10 @@
-import type { RefObject } from 'react';
+import { useMemo, type RefObject } from 'react';
 import FullCalendar from '@fullcalendar/react';
 import dayGridPlugin from '@fullcalendar/daygrid';
 import timeGridPlugin from '@fullcalendar/timegrid';
 import { categories, type CalendarEvent } from '../domain/event';
 import { localDate } from '../domain/dates';
+import { formatEventTime } from './eventPresentation';
 
 interface Props {
   calendarRef: RefObject<FullCalendar | null>;
@@ -26,6 +27,24 @@ export function CalendarPanel({
   empty,
   blocked,
 }: Props) {
+  const byId = useMemo(
+    () => new Map(events.map((event) => [event.id, event])),
+    [events],
+  );
+  const calendarEvents = useMemo(
+    () =>
+      events.map((event) => ({
+        id: event.id,
+        title: event.title,
+        start: event.start,
+        end: event.end,
+        allDay: event.allDay,
+        backgroundColor: `color-mix(in srgb, ${categories[event.category].color} 17%, var(--surface))`,
+        borderColor: categories[event.category].color,
+        textColor: 'var(--text)',
+      })),
+    [events],
+  );
   return (
     <section
       aria-labelledby="calendar-heading"
@@ -44,6 +63,7 @@ export function CalendarPanel({
           right: 'today dayGridMonth,timeGridWeek,timeGridDay',
         }}
         height="auto"
+        stickyHeaderDates={false}
         dayHeaderFormat={{ weekday: 'short' }}
         datesSet={({ view }) =>
           onDateChange(localDate(view.calendar.getDate()))
@@ -56,19 +76,18 @@ export function CalendarPanel({
         }}
         timeZone="local"
         eventInteractive
+        eventDidMount={({ el, event }) => {
+          const original = byId.get(event.id);
+          if (original)
+            el.setAttribute(
+              'aria-label',
+              `${original.title}, ${formatEventTime(original)}, ${categories[original.category].label}`,
+            );
+        }}
         eventDisplay="block"
-        events={events.map((event) => ({
-          id: event.id,
-          title: event.title,
-          start: event.start,
-          end: event.end,
-          allDay: event.allDay,
-          backgroundColor: `color-mix(in srgb, ${categories[event.category].color} 17%, var(--surface))`,
-          borderColor: categories[event.category].color,
-          textColor: 'var(--text)',
-        }))}
+        events={calendarEvents}
         eventClick={({ event }) => {
-          const selected = events.find((item) => item.id === event.id);
+          const selected = byId.get(event.id);
           if (selected && !blocked) onEdit(selected);
         }}
         dayMaxEvents={3}

@@ -59,7 +59,9 @@ function downloadJson(data: string, filename: string) {
   const link = document.createElement('a');
   link.href = url;
   link.download = filename;
+  document.body.append(link);
   link.click();
+  link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
@@ -109,10 +111,32 @@ export function App() {
     date: Date;
   } | null>(null);
   const [status, setStatus] = useState('');
+  const [importing, setImporting] = useState(false);
   const [error, setError] = useState('');
-  const [dark, setDark] = useState(
-    () => window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false,
-  );
+  useEffect(() => {
+    if (!status || importing) return;
+    const timeout = window.setTimeout(() => setStatus(''), 8000);
+    return () => window.clearTimeout(timeout);
+  }, [status, importing]);
+  const [dark, setDark] = useState(() => {
+    try {
+      const preference = localStorage.getItem('daypilot.theme');
+      if (preference === 'dark' || preference === 'light')
+        return preference === 'dark';
+    } catch {
+      /* Theme remains usable if storage is blocked. */
+    }
+    return window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
+  });
+  function toggleTheme() {
+    const next = !dark;
+    setDark(next);
+    try {
+      localStorage.setItem('daypilot.theme', next ? 'dark' : 'light');
+    } catch {
+      /* Optional preference. */
+    }
+  }
   const blocked = calendar.storageError !== null;
   const rangeFilter = useMemo(() => {
     const { from, through } = dateFilter;
@@ -295,12 +319,17 @@ export function App() {
   }
 
   async function importFile(file: File) {
+    setImporting(true);
+    setError('');
+    setStatus('Reading calendar backup…');
     try {
       const json = await file.text();
       run(() => `Imported ${calendar.importJson(json)} events.`);
     } catch (failure) {
       setError(errorMessage(failure));
       setStatus('');
+    } finally {
+      setImporting(false);
     }
   }
 
@@ -320,14 +349,28 @@ export function App() {
             </div>
             <div>
               <h1 className="brand-title">DayPilot</h1>
-              <p className="brand-subtitle">Personal calendar</p>
+              <p className="brand-subtitle">
+                Personal calendar
+                <span className="mobile-local"> · Local storage</span>
+              </p>
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="header-actions flex flex-wrap items-center gap-3">
             <span className="privacy-status">
               <span aria-hidden="true" className="privacy-dot" /> Calendar
               stored locally
             </span>
+            <button
+              className="secondary-button mobile-assistant-jump"
+              onClick={() => {
+                setAssistantOpen(true);
+                requestAnimationFrame(() =>
+                  document.getElementById('assistant-heading')?.focus(),
+                );
+              }}
+            >
+              Go to assistant
+            </button>
             <button
               className="secondary-button"
               onClick={() => setAiSettingsOpen(true)}
@@ -337,7 +380,7 @@ export function App() {
             <button
               className="secondary-button theme-button"
               aria-label={dark ? 'Light theme' : 'Dark theme'}
-              onClick={() => setDark(!dark)}
+              onClick={toggleTheme}
             >
               <span aria-hidden="true" className="theme-glyph">
                 {dark ? '☀' : '☾'}
@@ -418,6 +461,7 @@ export function App() {
             setSelectedDate(date);
           }}
           onImport={importFile}
+          importing={importing}
           onExport={() =>
             run(() => {
               downloadJson(calendar.exportJson(), 'daypilot-calendar.json');
@@ -487,6 +531,7 @@ export function App() {
       {editor && (
         <EventEditor
           {...editor}
+          existingEvents={calendar.events}
           onClose={() => setEditor(null)}
           onSave={(input, id) => calendar.saveEvent(input, id, editor.event)}
           onDelete={(id) => calendar.deleteEvent(id, editor.event)}

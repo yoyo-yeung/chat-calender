@@ -5,6 +5,8 @@ import {
   useState,
   type FormEvent,
 } from 'react';
+import { SEMANTIC_DOWNLOAD_NOTICE } from '../../../semantic/domain/model';
+import { useModalDialog } from '../../../../shared/ui/useModalDialog';
 import type { OpenRouterConnection } from '../OpenRouterAssistantEngine';
 import {
   DEFAULT_OPENROUTER_MODEL,
@@ -30,23 +32,13 @@ export function OpenRouterSettings({
   onMode,
   onClose,
 }: Props) {
-  const dialog = useRef<HTMLDialogElement>(null);
+  const dialog = useModalDialog('input');
   const request = useRef<AbortController | null>(null);
   const [draft, setDraft] = useState('');
   const [models, setModels] = useState<FreeModel[]>([]);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    const element = dialog.current;
-    const previous = document.activeElement;
-    element?.showModal();
-    return () => {
-      element?.close();
-      if (previous instanceof HTMLElement) previous.focus();
-    };
-  }, []);
 
   const run = useCallback(
     async (operation: (signal: AbortSignal) => Promise<string>) => {
@@ -166,6 +158,7 @@ export function OpenRouterSettings({
             calendar event information to OpenRouter and its selected model
             provider. Calendar storage stays in your browser.
           </p>
+          <p className="mt-2 text-xs">{SEMANTIC_DOWNLOAD_NOTICE}</p>
           <p className="muted mt-2 text-xs">
             Review{' '}
             <a

@@ -1,5 +1,7 @@
-import { useState, type ChangeEvent } from 'react';
+import { useMemo, useState, type ChangeEvent } from 'react';
 import { categories, type CalendarEvent, type Category } from '../domain/event';
+import { formatEventTime } from './eventPresentation';
+import { SEMANTIC_DOWNLOAD_NOTICE } from '../../semantic/domain/model';
 import { MiniCalendar } from './MiniCalendar';
 import { ModelStatus } from '../../semantic/components/ModelStatus';
 import type { SemanticStatus } from '../../semantic/domain/SemanticSearch';
@@ -13,6 +15,7 @@ interface Props {
   onDate: (date: string) => void;
   onCreate: () => void;
   onImport: (file: File) => void;
+  importing: boolean;
   onExport: () => void;
   events: CalendarEvent[];
   onEdit: (event: CalendarEvent) => void;
@@ -34,6 +37,14 @@ interface Props {
 export function CalendarSidebar(props: Props) {
   const [showTools, setShowTools] = useState(
     () => window.matchMedia?.('(min-width: 850px)').matches ?? true,
+  );
+  const [visibleCount, setVisibleCount] = useState(50);
+  const listedEvents = useMemo(
+    () =>
+      props.semanticRanked
+        ? props.events
+        : [...props.events].sort((a, b) => a.start.localeCompare(b.start)),
+    [props.events, props.semanticRanked],
   );
   function importFile(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -113,9 +124,7 @@ export function CalendarSidebar(props: Props) {
                 Return to keyword search
               </button>
             )}
-            <p className="muted text-xs">
-              First use downloads a ~24 MB model and local runtime assets.
-            </p>
+            <p className="muted text-xs">{SEMANTIC_DOWNLOAD_NOTICE}</p>
             <ModelStatus status={props.semanticStatus} />
             {props.semanticPending && (
               <p className="muted text-xs" role="status">
@@ -231,12 +240,7 @@ export function CalendarSidebar(props: Props) {
             <p className="muted text-sm">No events to display.</p>
           ) : (
             <ul className="event-list">
-              {(props.semanticRanked
-                ? props.events
-                : [...props.events].sort((a, b) =>
-                    a.start.localeCompare(b.start),
-                  )
-              ).map((event) => (
+              {listedEvents.slice(0, visibleCount).map((event) => (
                 <li key={event.id}>
                   <button
                     disabled={props.blocked}
@@ -253,15 +257,22 @@ export function CalendarSidebar(props: Props) {
                         {event.title}
                       </span>
                       <span className="muted block text-xs">
-                        {event.allDay
-                          ? event.start
-                          : new Date(event.start).toLocaleDateString()}
+                        {formatEventTime(event)} ·{' '}
+                        {categories[event.category].label}
                       </span>
                     </span>
                   </button>
                 </li>
               ))}
             </ul>
+          )}
+          {listedEvents.length > visibleCount && (
+            <button
+              className="secondary-button mt-2 w-full"
+              onClick={() => setVisibleCount((count) => count + 50)}
+            >
+              Show more events
+            </button>
           )}
         </section>
         <section className="sidebar-section" aria-labelledby="backup-heading">
@@ -278,14 +289,19 @@ export function CalendarSidebar(props: Props) {
           <label className="mt-3">
             Import JSON
             <input
-              disabled={props.blocked}
+              disabled={props.blocked || props.importing}
               type="file"
               accept=".json,application/json"
               onChange={importFile}
             />
           </label>
-          <p className="muted mt-2 text-xs">
-            Imports merge with existing events.
+          <p
+            className="muted mt-2 text-xs"
+            role={props.importing ? 'status' : undefined}
+          >
+            {props.importing
+              ? 'Reading backup…'
+              : 'Imports merge with existing events.'}
           </p>
         </section>
       </details>

@@ -28,10 +28,25 @@ export function MiniCalendar({ selectedDate, onSelect }: Props) {
   const today = localDate(new Date());
 
   function onKeyDown(event: KeyboardEvent<HTMLButtonElement>, value: string) {
+    const date = new Date(value + 'T12:00:00Z');
     const step = arrowSteps[event.key];
-    if (step === undefined) return;
+    let next: string;
+    if (step !== undefined) next = addDays(value, step);
+    else if (event.key === 'Home' || event.key === 'End')
+      next = addDays(
+        value,
+        event.key === 'Home' ? -date.getUTCDay() : 6 - date.getUTCDay(),
+      );
+    else if (event.key === 'PageUp' || event.key === 'PageDown') {
+      const day = date.getUTCDate();
+      date.setUTCDate(1);
+      date.setUTCMonth(date.getUTCMonth() + (event.key === 'PageUp' ? -1 : 1));
+      const end = new Date(date);
+      end.setUTCMonth(end.getUTCMonth() + 1, 0);
+      date.setUTCDate(Math.min(day, end.getUTCDate()));
+      next = date.toISOString().slice(0, 10);
+    } else return;
     event.preventDefault();
-    const next = addDays(value, step);
     onSelect(next);
     requestAnimationFrame(() => {
       grid.current
@@ -48,11 +63,16 @@ export function MiniCalendar({ selectedDate, onSelect }: Props) {
           year: 'numeric',
         })}
       </p>
+      <p id="mini-calendar-keys" className="sr-only">
+        Arrow keys move by day or week. Home and End move to the start or end of
+        the week. Page Up and Page Down change the month.
+      </p>
       <div
         className="mini-calendar-grid"
         ref={grid}
         role="group"
         aria-label="Choose a date"
+        aria-describedby="mini-calendar-keys"
       >
         {weekdays.map((day) => (
           <span key={day} className="mini-weekday" title={day}>

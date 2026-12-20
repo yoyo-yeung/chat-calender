@@ -1,8 +1,11 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
+import { useModalDialog } from '../../../shared/ui/useModalDialog';
 import { addDays, localDateTime, toInstant } from '../domain/dates';
 import {
   categories,
   errorMessage,
+  eventInputSchema,
+  sameEventSchedule,
   type CalendarEvent,
   type Category,
   type EventInput,
@@ -11,6 +14,7 @@ import {
 interface Props {
   event?: CalendarEvent;
   date: Date;
+  existingEvents: CalendarEvent[];
   onSave: (input: EventInput, id?: string) => void;
   onDelete: (id: string) => void;
   onClose: () => void;
@@ -29,8 +33,15 @@ function initialTimes(event: CalendarEvent | undefined, date: Date) {
   return { start: localDateTime(start), end: localDateTime(end) };
 }
 
-export function EventEditor({ event, date, onSave, onDelete, onClose }: Props) {
-  const dialog = useRef<HTMLDialogElement>(null);
+export function EventEditor({
+  event,
+  date,
+  existingEvents,
+  onSave,
+  onDelete,
+  onClose,
+}: Props) {
+  const dialog = useModalDialog('input');
   const [title, setTitle] = useState(event?.title ?? '');
   const [description, setDescription] = useState(event?.description ?? '');
   const [category, setCategory] = useState<Category>(
@@ -41,29 +52,40 @@ export function EventEditor({ event, date, onSave, onDelete, onClose }: Props) {
   const [allDay, setAllDay] = useState(event?.allDay ?? false);
   const [times, setTimes] = useState(() => initialTimes(event, date));
   const [error, setError] = useState('');
+  const [duplicatePreview, setDuplicatePreview] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
-
-  useEffect(() => {
-    const element = dialog.current;
-    const previous = document.activeElement;
-    element?.showModal();
-    return () => {
-      element?.close();
-      if (previous instanceof HTMLElement) previous.focus();
-    };
-  }, []);
+  const keepButton = useRef<HTMLButtonElement>(null);
+  const deleteButton = useRef<HTMLButtonElement>(null);
 
   function toggleAllDay(checked: boolean) {
     setAllDay(checked);
-    setTimes(({ start, end }) =>
-      checked
-        ? { start: start.slice(0, 10), end: end.slice(0, 10) }
-        : { start: start + 'T09:00', end: end + 'T10:00' },
-    );
+    setTimes(({ start, end }) => {
+      if (!checked)
+        return {
+          start: start ? start + 'T09:00' : '',
+          end: end ? end + 'T10:00' : '',
+        };
+      const firstDay = start.slice(0, 10);
+      const lastDay = end.slice(0, 10);
+      const originalEnd =
+        event && !event.allDay && end === initialTimes(event, date).end
+          ? new Date(event.end)
+          : undefined;
+      const exactMidnight =
+        end.endsWith('T00:00') &&
+        (!originalEnd ||
+          (!originalEnd.getSeconds() && !originalEnd.getMilliseconds()));
+      return {
+        start: firstDay,
+        end:
+          exactMidnight && lastDay > firstDay ? addDays(lastDay, -1) : lastDay,
+      };
+    });
   }
 
   function submit(e: FormEvent) {
     e.preventDefault();
+    if (confirmDelete) return;
     try {
       const common = {
         title,
@@ -102,7 +124,20 @@ export function EventEditor({ event, date, onSave, onDelete, onClose }: Props) {
                 ? event.end
                 : toInstant(times.end),
           };
-      onSave(input, event?.id);
+      const valid = eventInputSchema.parse(input);
+      const fingerprint = JSON.stringify(valid);
+      if (
+        !event &&
+        existingEvents.some((existing) => sameEventSchedule(existing, valid)) &&
+        duplicatePreview !== fingerprint
+      ) {
+        setDuplicatePreview(fingerprint);
+        setError(
+          'An event with the same title and dates already exists. Save again to create a separate event.',
+        );
+        return;
+      }
+      onSave(valid, event?.id);
       onClose();
     } catch (failure) {
       setError(errorMessage(failure));
@@ -129,7 +164,16 @@ export function EventEditor({ event, date, onSave, onDelete, onClose }: Props) {
         onClose();
       }}
     >
-      <form className="editor-form" onSubmit={submit}>
+      <form
+        className="editor-form"
+        onSubmit={submit}
+        onChange={() => {
+          if (duplicatePreview) {
+            setDuplicatePreview('');
+            setError('');
+          }
+        }}
+      >
         <div className="editor-header flex items-center justify-between gap-4">
           <h2 id="editor-title" className="text-xl font-semibold">
             {event ? 'Edit event' : 'New event'}
@@ -232,8 +276,12 @@ export function EventEditor({ event, date, onSave, onDelete, onClose }: Props) {
           />
         </label>
         {confirmDelete && (
-          <div className="error-message">
-            <p>Delete this event permanently?</p>
+          <div
+            className="error-message"
+            role="group"
+            aria-label="Confirm event deletion"
+          >
+            <p>Delete “{event?.title}” permanently?</p>
             <div className="mt-2 flex flex-wrap gap-2">
               <button type="button" className="danger-button" onClick={remove}>
                 Confirm deletion
@@ -241,7 +289,11 @@ export function EventEditor({ event, date, onSave, onDelete, onClose }: Props) {
               <button
                 type="button"
                 className="secondary-button"
-                onClick={() => setConfirmDelete(false)}
+                ref={keepButton}
+                onClick={() => {
+                  setConfirmDelete(false);
+                  requestAnimationFrame(() => deleteButton.current?.focus());
+                }}
               >
                 Keep event
               </button>
@@ -253,7 +305,11 @@ export function EventEditor({ event, date, onSave, onDelete, onClose }: Props) {
             <button
               type="button"
               className="danger-button mr-auto"
-              onClick={() => setConfirmDelete(true)}
+              ref={deleteButton}
+              onClick={() => {
+                setConfirmDelete(true);
+                requestAnimationFrame(() => keepButton.current?.focus());
+              }}
             >
               Delete event
             </button>
@@ -261,8 +317,12 @@ export function EventEditor({ event, date, onSave, onDelete, onClose }: Props) {
           <button type="button" className="secondary-button" onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" className="primary-button">
-            Save event
+          <button
+            type="submit"
+            className="primary-button"
+            disabled={confirmDelete}
+          >
+            {duplicatePreview ? 'Save duplicate' : 'Save event'}
           </button>
         </div>
       </form>

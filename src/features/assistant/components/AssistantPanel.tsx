@@ -4,7 +4,8 @@ import {
   type CalendarEvent,
   type EventInput,
 } from '../../calendar/domain/event';
-import { addDays } from '../../calendar/domain/dates';
+import { formatEventTime } from '../../calendar/components/eventPresentation';
+import { SEMANTIC_DOWNLOAD_NOTICE } from '../../semantic/domain/model';
 import { ModelStatus } from '../../semantic/components/ModelStatus';
 import type { SemanticStatus } from '../../semantic/domain/SemanticSearch';
 import type {
@@ -35,39 +36,6 @@ const prompts = [
   'Check conflicts tomorrow',
   'Find events related to career development',
 ];
-
-function dateLabel(date: string) {
-  return new Date(date + 'T12:00:00').toLocaleDateString(undefined, {
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
-}
-
-function eventTime(event: EventInput) {
-  if (event.allDay) {
-    const lastDay = addDays(event.end, -1);
-    return (
-      (event.start === lastDay
-        ? dateLabel(event.start)
-        : `${dateLabel(event.start)} – ${dateLabel(lastDay)}`) + ' · All day'
-    );
-  }
-  const start = new Date(event.start);
-  const end = new Date(event.end);
-  const timeOptions: Intl.DateTimeFormatOptions = {
-    hour: 'numeric',
-    minute: '2-digit',
-  };
-  const dateOptions: Intl.DateTimeFormatOptions = {
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  };
-  return `${start.toLocaleDateString(undefined, dateOptions)}, ${start.toLocaleTimeString(undefined, timeOptions)} – ${start.toDateString() === end.toDateString() ? '' : end.toLocaleDateString(undefined, dateOptions) + ', '}${end.toLocaleTimeString(undefined, timeOptions)}`;
-}
 
 function EventCard({
   event,
@@ -102,7 +70,7 @@ function EventCard({
           event.title
         )}
       </div>
-      <p className="assistant-card-time">{eventTime(event)}</p>
+      <p className="assistant-card-time">{formatEventTime(event)}</p>
       <p className="assistant-category">
         <span className="category-dot" style={{ background: category.color }} />
         {category.label}
@@ -115,7 +83,7 @@ function EventCard({
           Description: {event.description}
         </p>
       )}
-      {showDetails && event.tags.length > 0 && (
+      {event.tags.length > 0 && (
         <p className="assistant-card-time">Tags: {event.tags.join(', ')}</p>
       )}
       {onSelect && (
@@ -168,6 +136,7 @@ export function AssistantPanel({
   const [busy, setBusy] = useState(false);
   const inProgress = useRef(false);
   const transcript = useRef<HTMLDivElement>(null);
+  const composer = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     if (expanded && transcript.current)
@@ -211,6 +180,11 @@ export function AssistantPanel({
     } finally {
       inProgress.current = false;
       setBusy(false);
+      if (expanded && document.activeElement === document.body)
+        requestAnimationFrame(() => {
+          if (document.activeElement === document.body)
+            composer.current?.focus();
+        });
     }
   }
 
@@ -237,7 +211,9 @@ export function AssistantPanel({
           ✦
         </span>
         <div className={expanded ? 'assistant-title' : 'sr-only'}>
-          <h2 id="assistant-heading">DayPilot assistant</h2>
+          <h2 id="assistant-heading" tabIndex={-1}>
+            DayPilot assistant
+          </h2>
           <p className="assistant-local">
             {mode === 'ai' ? 'OpenRouter · AI' : 'Local · Basic'}
           </p>
@@ -262,6 +238,7 @@ export function AssistantPanel({
           role="log"
           aria-label="Assistant conversation"
           aria-live="polite"
+          tabIndex={0}
           ref={transcript}
         >
           {messages.map((message, index) => {
@@ -280,7 +257,13 @@ export function AssistantPanel({
                 <p className="chat-text">{reply.text}</p>
                 {index === 0 && (
                   <div className="assistant-prompts">
-                    {prompts.map((prompt) => (
+                    {(mode === 'ai'
+                      ? [
+                          ...prompts,
+                          'Add the tag follow-up to my technical interview',
+                        ]
+                      : prompts
+                    ).map((prompt) => (
                       <button
                         key={prompt}
                         className="assistant-prompt"
@@ -353,6 +336,11 @@ export function AssistantPanel({
                       </div>
                     )}
                   </div>
+                )}
+                {mode === 'ai' && reply.events && (
+                  <p className="assistant-preview-label">
+                    Calendar results ({reply.events.length})
+                  </p>
                 )}
                 {reply.events?.map((event) => (
                   <EventCard
@@ -429,7 +417,8 @@ export function AssistantPanel({
             rows={2}
             value={input}
             onChange={(event) => setInput(event.target.value)}
-            disabled={busy}
+            readOnly={busy}
+            ref={composer}
             onKeyDown={(event) => {
               if (event.key === 'Enter' && !event.shiftKey) {
                 event.preventDefault();
@@ -460,6 +449,7 @@ export function AssistantPanel({
               AI prompts and relevant event information are sent to OpenRouter
               and its model provider.
             </p>
+            <p className="mt-2">{SEMANTIC_DOWNLOAD_NOTICE}</p>
             <button className="secondary-button mt-2" onClick={onBasicMode}>
               Switch to Basic mode
             </button>
@@ -469,6 +459,7 @@ export function AssistantPanel({
             <p>
               Basic mode uses offline rules. Your messages stay in this browser.
             </p>
+            <p className="mt-2">{SEMANTIC_DOWNLOAD_NOTICE}</p>
             <button className="secondary-button mt-2" onClick={onAiSettings}>
               Use AI assistant
             </button>
