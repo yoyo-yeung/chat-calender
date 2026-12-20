@@ -4,6 +4,7 @@ import {
   eventInputSchema,
   parseCalendarData,
   serializeCalendarData,
+  sameCalendarEvent,
   type CalendarEvent,
   type Category,
 } from './event';
@@ -26,6 +27,21 @@ export function eventsOverlap(first: EventRange, second: EventRange): boolean {
   return start < otherEnd && otherStart < end;
 }
 
+export function filterEventsInRange(
+  events: CalendarEvent[],
+  start: Date,
+  end: Date,
+): CalendarEvent[] {
+  const from = start.getTime();
+  const through = end.getTime();
+  if (!Number.isFinite(from) || !Number.isFinite(through) || from >= through)
+    throw new Error('Invalid date range.');
+  return events.filter((event) => {
+    const [eventStart, eventEnd] = bounds(event);
+    return eventStart < through && from < eventEnd;
+  });
+}
+
 export function filterEvents(
   events: CalendarEvent[],
   keyword: string,
@@ -35,13 +51,14 @@ export function filterEvents(
   return events.filter(
     (event) =>
       (category === 'all' || event.category === category) &&
-      [
-        event.title,
-        event.description,
-        event.location ?? '',
-        event.category,
-        ...event.tags,
-      ].some((value) => value.toLocaleLowerCase().includes(query)),
+      (!query ||
+        [
+          event.title,
+          event.description,
+          event.location ?? '',
+          event.category,
+          ...event.tags,
+        ].some((value) => value.toLocaleLowerCase().includes(query))),
   );
 }
 
@@ -70,11 +87,15 @@ export class CalendarService {
     return event;
   }
 
-  update(id: string, input: unknown): CalendarEvent {
+  update(id: string, input: unknown, expected?: CalendarEvent): CalendarEvent {
     const data = eventInputSchema.parse(input);
     const events = this.list();
-    if (!events.some((event) => event.id === id))
-      throw new Error('Event no longer exists.');
+    const current = events.find((event) => event.id === id);
+    if (!current) throw new Error('Event no longer exists.');
+    if (expected && !sameCalendarEvent(current, expected))
+      throw new Error(
+        'This event changed while the editor was open. Reopen it to review the latest version.',
+      );
     const updated = calendarEventSchema.parse({ ...data, id });
     this.repository.save(
       events.map((event) => (event.id === id ? updated : event)),
@@ -82,29 +103,28 @@ export class CalendarService {
     return updated;
   }
 
-  delete(id: string): void {
+  delete(id: string, expected?: CalendarEvent): void {
     const events = this.list();
-    if (!events.some((event) => event.id === id))
-      throw new Error('Event no longer exists.');
+    const current = events.find((event) => event.id === id);
+    if (!current) throw new Error('Event no longer exists.');
+    if (expected && !sameCalendarEvent(current, expected))
+      throw new Error(
+        'This event changed while the editor was open. Reopen it to review the latest version.',
+      );
     this.repository.save(events.filter((event) => event.id !== id));
   }
 
-  search(keyword: string, category: Category | 'all' = 'all'): CalendarEvent[] {
-    return filterEvents(this.list(), keyword, category);
+  search(
+    keyword: string,
+    category: Category | 'all' = 'all',
+    range?: { start: Date; end: Date },
+  ): CalendarEvent[] {
+    const events = filterEvents(this.list(), keyword, category);
+    return range ? filterEventsInRange(events, range.start, range.end) : events;
   }
 
   queryRange(start: Date, end: Date): CalendarEvent[] {
-    if (
-      !Number.isFinite(start.getTime()) ||
-      !Number.isFinite(end.getTime()) ||
-      start >= end
-    ) {
-      throw new Error('Invalid date range.');
-    }
-    return this.list().filter((event) => {
-      const [eventStart, eventEnd] = bounds(event);
-      return eventStart < end.getTime() && start.getTime() < eventEnd;
-    });
+    return filterEventsInRange(this.list(), start, end);
   }
 
   findOverlaps(event: EventRange & { id?: string }): CalendarEvent[] {
@@ -114,13 +134,17 @@ export class CalendarService {
   }
 
   conflictsInRange(start: Date, end: Date): [CalendarEvent, CalendarEvent][] {
-    const events = this.queryRange(start, end);
+    const events = this.queryRange(start, end).map((event) => {
+      const [from, through] = bounds(event);
+      return { event, from, through };
+    });
     const pairs: [CalendarEvent, CalendarEvent][] = [];
     for (let index = 0; index < events.length; index++) {
-      for (const other of events.slice(index + 1)) {
-        // Both events and their intersection must fall inside the requested window.
-        if (eventsOverlap(events[index], other))
-          pairs.push([events[index], other]);
+      const first = events[index];
+      for (let other = index + 1; other < events.length; other++) {
+        const second = events[other];
+        if (first.from < second.through && second.from < first.through)
+          pairs.push([first.event, second.event]);
       }
     }
     return pairs;

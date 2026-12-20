@@ -13,8 +13,8 @@ interface CalendarState {
   events: CalendarEvent[];
   storageError: string | null;
   reload: () => void;
-  saveEvent: (input: EventInput, id?: string) => void;
-  deleteEvent: (id: string) => void;
+  saveEvent: (input: EventInput, id?: string, expected?: CalendarEvent) => void;
+  deleteEvent: (id: string, expected?: CalendarEvent) => void;
   importJson: (json: string) => number;
   exportJson: () => string;
   loadSamples: () => number;
@@ -46,13 +46,13 @@ export function createCalendarStore(
       events: initialEvents,
       storageError,
       reload,
-      saveEvent: (input, id) => {
-        if (id) service.update(id, input);
+      saveEvent: (input, id, expected) => {
+        if (id) service.update(id, input, expected);
         else service.create(input);
         reload();
       },
-      deleteEvent: (id) => {
-        service.delete(id);
+      deleteEvent: (id, expected) => {
+        service.delete(id, expected);
         reload();
       },
       importJson: (json) => {

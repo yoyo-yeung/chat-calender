@@ -220,3 +220,70 @@ describe('LocalStorageEventRepository', () => {
     expect(() => repository.load()).toThrow(/could not be read/);
   });
 });
+
+describe('calendar integrity regression cases', () => {
+  it('prevents stale manual updates and deletions across repository instances', () => {
+    const first = service();
+    const original = first.create(timed);
+    const updated = service().update(original.id, {
+      ...timed,
+      title: 'Changed elsewhere',
+    });
+    expect(() => first.update(original.id, timed, original)).toThrow(
+      /changed while/,
+    );
+    expect(() => first.delete(original.id, original)).toThrow(/changed while/);
+    expect(first.get(original.id)).toEqual(updated);
+    first.delete(updated.id, updated);
+    expect(first.list()).toEqual([]);
+  });
+
+  it('filters keyword, category and midnight-spanning range in one snapshot', () => {
+    const calendar = service();
+    const event = calendar.create({
+      ...timed,
+      start: '2026-12-19T23:00:00Z',
+      end: '2026-12-20T01:00:00Z',
+    });
+    calendar.create({ ...timed, title: 'Unrelated' });
+    expect(
+      calendar.search('planning', 'work', {
+        start: new Date('2026-12-20T00:00:00Z'),
+        end: new Date('2026-12-20T01:00:00Z'),
+      }),
+    ).toEqual([event]);
+    expect(
+      calendar.search('', 'all', {
+        start: new Date('2026-12-20T01:00:00Z'),
+        end: new Date('2026-12-20T02:00:00Z'),
+      }),
+    ).toEqual([]);
+  });
+
+  it('retains malformed duplicate-ID storage and blocks writes', () => {
+    const event = service().create(timed);
+    const raw = JSON.stringify({ version: 1, events: [event, event] });
+    localStorage.setItem(STORAGE_KEY, raw);
+    expect(() => service().list()).toThrow(/Duplicate event IDs/);
+    expect(() => service().delete(event.id)).toThrow();
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(raw);
+  });
+
+  it('clips overnight busy intervals to the requested free-slot window', () => {
+    const calendar = service();
+    calendar.create({
+      ...timed,
+      start: '2026-12-19T23:00:00Z',
+      end: '2026-12-20T01:00:00Z',
+    });
+    expect(
+      calendar.findFreeSlots(
+        new Date('2026-12-20T00:00:00Z'),
+        new Date('2026-12-20T02:00:00Z'),
+        30,
+      ),
+    ).toEqual([
+      { start: '2026-12-20T01:00:00.000Z', end: '2026-12-20T02:00:00.000Z' },
+    ]);
+  });
+});

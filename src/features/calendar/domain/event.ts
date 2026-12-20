@@ -70,6 +70,26 @@ export const calendarEventSchema = z
 export type CalendarEvent = z.infer<typeof calendarEventSchema>;
 export type EventInput = z.infer<typeof eventInputSchema>;
 
+export function sameEventSchedule(
+  first: EventInput,
+  second: EventInput,
+): boolean {
+  return (
+    first.title.trim().toLocaleLowerCase() ===
+      second.title.trim().toLocaleLowerCase() &&
+    first.allDay === second.allDay &&
+    first.start === second.start &&
+    first.end === second.end
+  );
+}
+
+export function sameCalendarEvent(
+  first: CalendarEvent | undefined,
+  second: CalendarEvent | undefined,
+): boolean {
+  return JSON.stringify(first) === JSON.stringify(second);
+}
+
 export const calendarDataSchema = z
   .strictObject({
     version: z.literal(1),

@@ -22,7 +22,13 @@ export function toInstant(value: string): string {
 }
 
 export function addDays(date: string, days: number): string {
-  const result = new Date(`${date}T12:00:00`);
-  result.setDate(result.getDate() + days);
-  return localDate(result);
+  const result = new Date(`${date}T12:00:00Z`);
+  if (
+    !Number.isFinite(result.getTime()) ||
+    result.toISOString().slice(0, 10) !== date ||
+    !Number.isInteger(days)
+  )
+    throw new Error('Enter a valid calendar date.');
+  result.setUTCDate(result.getUTCDate() + days);
+  return result.toISOString().slice(0, 10);
 }

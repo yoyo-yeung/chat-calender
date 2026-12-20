@@ -146,17 +146,16 @@ export function executeCommand(
       };
     case 'search_events': {
       const { keyword, category, range } = command.args;
-      const matches = calendar.search(keyword, category ?? 'all');
-      const ids =
-        range &&
-        new Set(
-          calendar
-            .queryRange(new Date(range.start), new Date(range.end))
-            .map((event) => event.id),
-        );
       return {
         kind: 'events',
-        events: ids ? matches.filter((event) => ids.has(event.id)) : matches,
+        events: calendar.search(
+          keyword,
+          category ?? 'all',
+          range && {
+            start: new Date(range.start),
+            end: new Date(range.end),
+          },
+        ),
       };
     }
     case 'check_conflicts':
