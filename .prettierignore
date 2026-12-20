@@ -2,3 +2,6 @@ dist/
 coverage/
 package-lock.json
 .github/modernize/
+
+test-results/
+playwright-report/
