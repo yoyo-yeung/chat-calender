@@ -258,6 +258,51 @@ describe('OpenRouter catalog, transport and command validation', () => {
     expect(api.bodies).toEqual([]);
   });
 
+  it('returns the daily free allowance when the key endpoint provides it', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+      json({
+        data: {
+          free_model_daily_requests: { used: 1, limit: 1000, remaining: 999 },
+        },
+      }),
+    );
+    expect(
+      await new OpenRouterClient(fetcher).testConnection(fakeCredential()),
+    ).toEqual({ used: 1, limit: 1000, remaining: 999 });
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['upstream_provider_shared_pool', 'temporarily overloaded'],
+    ['openrouter_free_tier_per_minute', 'shared free-model per-minute limit'],
+    ['unknown-source', 'daily allowance'],
+  ])(
+    'explains rate-limit source %s using safe text',
+    async (source, message) => {
+      const credential = fakeCredential();
+      const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+        json(
+          {
+            error: {
+              message: credential,
+              metadata: { limit_source: source, remedy_hint: credential },
+            },
+          },
+          429,
+        ),
+      );
+      const result = new OpenRouterClient(fetcher).testConnection(credential);
+      await expect(result).rejects.toMatchObject({
+        code: 'rate-limit',
+        message: expect.stringContaining(message),
+      });
+      await expect(result).rejects.toMatchObject({
+        message: expect.not.stringContaining(credential),
+      });
+      expect(fetcher).toHaveBeenCalledOnce();
+    },
+  );
+
   it.each([
     [401, 'authentication'],
     [403, 'authentication'],

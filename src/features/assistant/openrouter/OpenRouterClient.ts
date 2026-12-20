@@ -121,7 +121,8 @@ const errorMessages: Record<OpenRouterErrorCode, string> = {
   'missing-key': 'Add an OpenRouter API key in AI settings.',
   authentication:
     'OpenRouter rejected the API key or account permissions. Check the key in AI settings.',
-  'rate-limit': 'OpenRouter is rate limiting requests. Try again later.',
+  'rate-limit':
+    'A free-model rate limit was reached. Check your daily allowance in AI settings or try again later.',
   unavailable:
     'The selected free model or compatible provider is unavailable. Choose another verified free model or use Basic mode.',
   network:
@@ -132,16 +133,51 @@ const errorMessages: Record<OpenRouterErrorCode, string> = {
 };
 
 export class OpenRouterError extends Error {
-  constructor(readonly code: OpenRouterErrorCode) {
-    super(errorMessages[code]);
+  constructor(
+    readonly code: OpenRouterErrorCode,
+    message = errorMessages[code],
+  ) {
+    super(message);
     this.name = 'OpenRouterError';
   }
 }
 
-function statusError(status: number): OpenRouterError {
+const rateLimitSchema = z.object({
+  error: z.object({
+    metadata: z.object({ limit_source: z.string() }),
+  }),
+});
+const freeAllowanceSchema = z.object({
+  used: z.number().int().nonnegative(),
+  limit: z.number().int().nonnegative(),
+  remaining: z.number().int().nonnegative(),
+});
+
+export type FreeRequestAllowance = z.infer<typeof freeAllowanceSchema>;
+
+async function statusError(response: Response): Promise<OpenRouterError> {
+  const { status } = response;
   if (status === 401 || status === 403)
     return new OpenRouterError('authentication');
-  if (status === 429) return new OpenRouterError('rate-limit');
+  if (status === 429) {
+    // Only inspect the documented source identifier. Never display raw provider text.
+    const body: unknown = await response.json().catch(() => undefined);
+    const parsed = rateLimitSchema.safeParse(body);
+    const source = parsed.success
+      ? parsed.data.error.metadata.limit_source
+      : undefined;
+    if (source === 'upstream_provider_shared_pool')
+      return new OpenRouterError(
+        'rate-limit',
+        'The free model provider is temporarily overloaded. Try Free Models Router or another verified free model.',
+      );
+    if (source === 'openrouter_free_tier_per_minute')
+      return new OpenRouterError(
+        'rate-limit',
+        'Your OpenRouter account reached its shared free-model per-minute limit. Wait a minute before trying again.',
+      );
+    return new OpenRouterError('rate-limit');
+  }
   return new OpenRouterError('unavailable');
 }
 
@@ -151,7 +187,7 @@ export class OpenRouterClient {
     private readonly timeoutMs = 45_000,
   ) {}
 
-  // Intentionally never read server error bodies or expose raw exceptions.
+  // Inspect only allowlisted rate-limit metadata and never expose raw exceptions.
   private async request(
     path: string,
     init: RequestInit,
@@ -177,7 +213,12 @@ export class OpenRouterClient {
       });
       if (controller.signal.aborted)
         throw new OpenRouterError(timedOut ? 'timeout' : 'cancelled');
-      if (!response.ok) throw statusError(response.status);
+      if (!response.ok) {
+        const error = await statusError(response);
+        if (controller.signal.aborted)
+          throw new OpenRouterError(timedOut ? 'timeout' : 'cancelled');
+        throw error;
+      }
       try {
         const body: unknown = await response.json();
         if (controller.signal.aborted)
@@ -206,7 +247,10 @@ export class OpenRouterClient {
     );
   }
 
-  async testConnection(key: string, signal?: AbortSignal): Promise<void> {
+  async testConnection(
+    key: string,
+    signal?: AbortSignal,
+  ): Promise<FreeRequestAllowance | undefined> {
     if (!key.trim()) throw new OpenRouterError('missing-key');
     const response = await this.request(
       '/key',
@@ -216,8 +260,16 @@ export class OpenRouterClient {
       },
       signal,
     );
-    if (!z.object({ data: z.object({}) }).safeParse(response).success)
-      throw new OpenRouterError('invalid-response');
+    const parsed = z
+      .object({
+        data: z.object({ free_model_daily_requests: z.unknown().optional() }),
+      })
+      .safeParse(response);
+    if (!parsed.success) throw new OpenRouterError('invalid-response');
+    const allowance = freeAllowanceSchema.safeParse(
+      parsed.data.data.free_model_daily_requests,
+    );
+    return allowance.success ? allowance.data : undefined;
   }
 
   async complete(options: {

@@ -8,7 +8,7 @@ import {
 import type { OpenRouterConnection } from '../OpenRouterAssistantEngine';
 import {
   DEFAULT_OPENROUTER_MODEL,
-  OpenRouterClient,
+  type OpenRouterClient,
   OpenRouterError,
   type FreeModel,
 } from '../OpenRouterClient';
@@ -119,8 +119,14 @@ export function OpenRouterSettings({
 
   function test() {
     void run(async (signal) => {
-      await client.testConnection(connection.key, signal);
-      return 'API key authenticated successfully. Connection test did not request a completion.';
+      const allowance = await client.testConnection(connection.key, signal);
+      return (
+        'API key authenticated successfully. ' +
+        (allowance
+          ? `${allowance.remaining.toLocaleString()} of ${allowance.limit.toLocaleString()} free requests remaining today. `
+          : '') +
+        'Connection test did not request a completion.'
+      );
     });
   }
 
@@ -243,15 +249,30 @@ export function OpenRouterSettings({
               )}
               {models.map((model) => (
                 <option key={model.id} value={model.id}>
-                  {model.name} · {model.supportsTools ? 'Tools' : 'JSON'}
+                  {model.name} ·{' '}
+                  {model.id === DEFAULT_OPENROUTER_MODEL
+                    ? 'Auto-select'
+                    : model.id === 'recursive/flint-v1.1:free'
+                      ? 'Calendar workflow tested'
+                      : model.supportsTools
+                        ? 'Tools'
+                        : 'JSON'}
                 </option>
               ))}
             </select>
           </label>
           <p className="muted mt-2 text-xs">
             Only zero-priced text models with a free ID are listed. Pricing and
-            capabilities are rechecked before each completion.
+            capabilities are rechecked before each completion. Free Models
+            Router automatically selects a compatible free model. All free
+            models share your account allowance.
           </p>
+          {models.some((model) => model.id === 'recursive/flint-v1.1:free') && (
+            <p className="muted mt-2 text-xs">
+              Flint 1.1 passed a live semantic search and tag-edit test on 19
+              December 2026. Availability may vary.
+            </p>
+          )}
           <button
             className="secondary-button mt-2"
             disabled={busy}

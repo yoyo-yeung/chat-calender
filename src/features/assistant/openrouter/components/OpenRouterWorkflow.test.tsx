@@ -59,7 +59,17 @@ describe('optional OpenRouter settings and calendar workflow', () => {
       if (path.endsWith('/models'))
         return new Response(JSON.stringify({ data: models }));
       if (path.endsWith('/key'))
-        return new Response(JSON.stringify({ data: {} }));
+        return new Response(
+          JSON.stringify({
+            data: {
+              free_model_daily_requests: {
+                used: 1,
+                limit: 1000,
+                remaining: 999,
+              },
+            },
+          }),
+        );
       if (path.endsWith('/chat/completions')) {
         requestBodies.push(JSON.parse(String(init?.body)));
         return new Response(
@@ -119,7 +129,9 @@ describe('optional OpenRouter settings and calendar workflow', () => {
       within(settings).getByRole('button', { name: 'Test connection' }),
     );
     expect(
-      await within(settings).findByText(/API key authenticated/),
+      await within(settings).findByText(
+        /999 of 1,000 free requests remaining today/,
+      ),
     ).toBeInTheDocument();
     await user.selectOptions(
       within(settings).getByLabelText('Free model'),
