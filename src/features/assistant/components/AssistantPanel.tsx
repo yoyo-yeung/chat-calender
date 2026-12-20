@@ -19,6 +19,7 @@ interface Props {
   engine: AssistantEngine;
   mode: 'basic' | 'ai';
   onBasicMode: () => void;
+  onAiSettings: () => void;
   redactMessage: (text: string) => string;
   semanticStatus: SemanticStatus;
   onEdit: (id: string) => void;
@@ -150,6 +151,7 @@ export function AssistantPanel({
   engine,
   mode,
   onBasicMode,
+  onAiSettings,
   redactMessage,
   semanticStatus,
   onEdit,
@@ -463,9 +465,14 @@ export function AssistantPanel({
             </button>
           </div>
         ) : (
-          <p className="assistant-privacy">
-            Your messages stay in this browser.
-          </p>
+          <div className="assistant-privacy">
+            <p>
+              Basic mode uses offline rules. Your messages stay in this browser.
+            </p>
+            <button className="secondary-button mt-2" onClick={onAiSettings}>
+              Use AI assistant
+            </button>
+          </div>
         )}
       </div>
     </aside>

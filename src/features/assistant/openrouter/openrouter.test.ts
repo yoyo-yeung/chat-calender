@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { SemanticSearchProvider } from '../../semantic/domain/SemanticSearch';
 import { CalendarService } from '../../calendar/domain/CalendarService';
 import type { CalendarEvent, EventInput } from '../../calendar/domain/event';
+import { eventInput } from '../domain/commands';
 import { RuleBasedAssistantEngine } from '../domain/RuleBasedAssistantEngine';
 import { OpenRouterAssistantEngine } from './OpenRouterAssistantEngine';
 import {
@@ -98,6 +100,7 @@ function fixture(
   answers: Response[] = [],
   modelId = DEFAULT_OPENROUTER_MODEL,
   key: string = fakeCredential(),
+  semanticSearch?: SemanticSearchProvider,
 ) {
   let records: CalendarEvent[] = [];
   let nextId = 0;
@@ -111,7 +114,12 @@ function fixture(
     () => String(++nextId),
   );
   const onMutation = vi.fn();
-  const basic = new RuleBasedAssistantEngine(calendar, onMutation, () => now);
+  const basic = new RuleBasedAssistantEngine(
+    calendar,
+    onMutation,
+    () => now,
+    semanticSearch,
+  );
   const api = mockApi(answers);
   const engine = new OpenRouterAssistantEngine(
     basic,
@@ -303,7 +311,7 @@ describe('OpenRouter catalog, transport and command validation', () => {
   });
 
   it('rejects invalid arguments, unknown commands, multiple calls and malformed structured output', () => {
-    expect(calendarTools).toHaveLength(7);
+    expect(calendarTools).toHaveLength(8);
     expect(() => parseDecision(tool('delete_event', { id: '' }))).toThrow();
     expect(() =>
       parseDecision(tool('execute_code', { code: 'anything' })),
@@ -386,7 +394,7 @@ describe('AI assistant conversation and shared safety', () => {
 
   it('looks up a unique existing event and requires confirmation before deleting', async () => {
     const answers = [
-      completion(tool('search_events', { keyword: 'Dentist' })),
+      completion(tool('search_events', { keyword: 'Dentist', lookup: true })),
       completion(tool('delete_event', { id: '1' })),
     ];
     const { send, engine, calendar, add, api } = fixture(answers);
@@ -415,7 +423,7 @@ describe('AI assistant conversation and shared safety', () => {
 
   it('asks the user to select between ambiguous matches before proposing a destructive action', async () => {
     const { add, send, engine, calendar, api } = fixture([
-      completion(tool('search_events', { keyword: 'Gym' })),
+      completion(tool('search_events', { keyword: 'Gym', lookup: true })),
       completion(tool('delete_event', { id: '2' })),
     ]);
     add('Gym session');
@@ -441,7 +449,7 @@ describe('AI assistant conversation and shared safety', () => {
   it('rejects guessed event IDs and prevents stale destructive confirmations', async () => {
     const { send, add, calendar, engine } = fixture([
       completion(tool('delete_event', { id: '1' })),
-      completion(tool('search_events', { keyword: 'Lunch' })),
+      completion(tool('search_events', { keyword: 'Lunch', lookup: true })),
       completion(tool('delete_event', { id: '1' })),
     ]);
     const first = add('Lunch');
@@ -462,6 +470,7 @@ describe('AI assistant conversation and shared safety', () => {
         tool('get_events', {
           start: '2026-12-20T00:00:00Z',
           end: '2026-12-21T00:00:00Z',
+          summary: true,
         }),
       ),
     ]);
@@ -475,34 +484,113 @@ describe('AI assistant conversation and shared safety', () => {
   });
 
   it.each([401, 429, 503])(
-    'falls back to Basic on HTTP %s, preserving confirmation',
+    'reports HTTP %s without invoking the rule-based parser',
     async (status) => {
       const { send, calendar, engine } = fixture([
         json({ error: 'raw provider payload' }, status),
       ]);
       const reply = await send('Add lunch tomorrow at 12 pm');
-      expect(reply.text).toContain('Using Basic mode');
+      expect(reply.text).toContain('switch to Basic mode');
       expect(reply.text).not.toContain('raw provider payload');
-      expect(reply.preview?.action).toBe('create');
+      expect(reply.preview).toBeUndefined();
       expect(calendar.list()).toEqual([]);
       await engine.handle({ type: 'confirm' });
-      expect(calendar.list()).toHaveLength(1);
+      expect(calendar.list()).toHaveLength(0);
     },
   );
 
-  it('falls back with a missing key or invalid structured response without executing model data', async () => {
+  it('reports a missing key or invalid structured response without executing model data', async () => {
     const missing = fixture([], DEFAULT_OPENROUTER_MODEL, '');
     expect(
-      (await missing.send('Add lunch tomorrow at 12 pm')).preview?.action,
-    ).toBe('create');
+      (await missing.send('Add lunch tomorrow at 12 pm')).preview,
+    ).toBeUndefined();
     expect(missing.api.fetcher).not.toHaveBeenCalled();
     const invalid = fixture([
       completion(tool('create_event', { event: { title: 'Invalid' } })),
     ]);
     const reply = await invalid.send('Tell me a joke');
-    expect(reply.text).toContain('Using Basic mode');
+    expect(reply.text).toContain('switch to Basic mode');
     expect(reply.preview).toBeUndefined();
     expect(invalid.calendar.list()).toEqual([]);
+  });
+
+  it('uses semantic search to identify an event and adds a tag without changing dates or existing tags', async () => {
+    const { send, calendar, engine, api } = fixture(
+      [
+        completion(
+          tool('search_similar_events', {
+            keyword: 'career development',
+            lookup: true,
+          }),
+        ),
+        completion(tool('update_event', { id: '1', addTags: ['yes'] })),
+      ],
+      DEFAULT_OPENROUTER_MODEL,
+      fakeCredential(),
+      { search: async () => ({ mode: 'semantic', events: [event] }) },
+    );
+    const event = calendar.create({
+      ...createInput,
+      title: 'Technical interview',
+      tags: ['career'],
+    });
+    const preview = await send('Add "yes" tag to my career development item');
+    expect(preview.preview?.event).toEqual({
+      ...eventInput(event),
+      tags: ['career', 'yes'],
+    });
+    expect(calendar.get(event.id)).toEqual(event);
+    expect(api.bodies).toHaveLength(2);
+    await engine.handle({ type: 'confirm' });
+    expect(calendar.get(event.id)).toEqual({
+      ...event,
+      tags: ['career', 'yes'],
+    });
+  });
+
+  it('handles a short tag-edit follow-up on a selected item without date clarification', async () => {
+    const { send, engine, calendar } = fixture([
+      completion(tool('search_events', { keyword: 'Lunch' })),
+      completion({
+        content: JSON.stringify({ kind: 'answer', text: 'Found lunch.' }),
+      }),
+      completion(tool('update_event', { id: '1', addTags: ['yes'] })),
+    ]);
+    const event = calendar.create({
+      ...createInput,
+      tags: ['existing'],
+      location: 'Cafe',
+    });
+    await send('Find lunch');
+    await engine.handle({ type: 'select', id: event.id });
+    const preview = await send('add "yes" tag');
+    expect(preview.preview?.event).toEqual({
+      ...eventInput(event),
+      tags: ['existing', 'yes'],
+    });
+    expect(calendar.get(event.id)).toEqual(event);
+    await engine.handle({ type: 'confirm' });
+    expect(calendar.get(event.id)).toEqual({
+      ...event,
+      tags: ['existing', 'yes'],
+    });
+  });
+
+  it('lets the LLM answer using actual read results and preserves event cards', async () => {
+    const { send, add, api } = fixture([
+      completion(tool('search_events', { keyword: 'Lunch' })),
+      completion({
+        content: JSON.stringify({
+          kind: 'answer',
+          text: 'Lunch is on your calendar tomorrow.',
+        }),
+      }),
+    ]);
+    const event = add('Lunch');
+    const reply = await send('Is lunch on my schedule?');
+    expect(reply.text).toBe('Lunch is on your calendar tomorrow.');
+    expect(reply.events).toEqual([event]);
+    expect(JSON.stringify(api.bodies[1].messages)).toContain(event.id);
   });
 
   it('cancels in-flight AI requests without falling back to a mutation proposal', async () => {

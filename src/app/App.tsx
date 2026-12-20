@@ -447,6 +447,7 @@ export function App() {
           engine={assistantMode === 'ai' ? aiAssistant : assistant}
           mode={assistantMode}
           onBasicMode={() => changeAssistantMode('basic')}
+          onAiSettings={() => setAiSettingsOpen(true)}
           redactMessage={(text) =>
             connection.key
               ? text.replaceAll(connection.key, '[redacted]')

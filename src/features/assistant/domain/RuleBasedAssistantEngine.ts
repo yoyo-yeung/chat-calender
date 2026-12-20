@@ -187,6 +187,12 @@ export class RuleBasedAssistantEngine implements AssistantEngine {
     return Boolean(this.pending);
   }
 
+  pendingPreview(): AssistantReply {
+    return this.reply(
+      'Confirm or cancel the proposed change before continuing.',
+    );
+  }
+
   resetConversation(): void {
     this.pending = null;
     this.selectedId = undefined;

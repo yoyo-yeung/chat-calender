@@ -9,7 +9,7 @@ DayPilot is a local-first personal calendar with a deterministic assistant, loca
 - Keep calendar persistence, embeddings and Basic mode conversation content in the user's browser. Only when the user explicitly enables AI mode may the app send prompts, bounded AI conversation context and minimum relevant event information to OpenRouter and its selected provider. Never send calendar content to analytics or telemetry.
 - Run semantic inference in the browser. Downloads of public model assets are allowed without including user data in those requests.
 - OpenRouter requests must go directly from the browser to the documented API. Use user-supplied keys in memory only, never compiled assets, environment variables injected into the frontend, storage, logs, error messages, fixtures or exports.
-- Permit only current catalog-verified zero-priced text models with the free router or free variant IDs. Apply zero-price provider ceilings and never configure paid fallback models. Preserve Basic mode on AI failure.
+- Permit only current catalog-verified zero-priced text models with the free router or free variant IDs. Apply zero-price provider ceilings and never configure paid fallback models. Report AI failures and keep Basic mode available as an explicit user-selected alternative. In AI mode, the model handles interpretation and tool selection without invoking the rule-based parser.
 - Use npm and maintain the lockfile.
 
 ## Architecture
