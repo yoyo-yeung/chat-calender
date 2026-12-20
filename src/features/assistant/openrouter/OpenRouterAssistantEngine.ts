@@ -1,13 +1,16 @@
 import type { CalendarService } from '../../calendar/domain/CalendarService';
-import type { CalendarEvent } from '../../calendar/domain/event';
+import {
+  sameCalendarEvent,
+  type CalendarEvent,
+} from '../../calendar/domain/event';
 import {
   assistantControl,
   type AssistantEngine,
   type AssistantInput,
   type AssistantReply,
+  type CalendarCommandSession,
 } from '../domain/AssistantEngine';
 import { commandSchema, eventInput } from '../domain/commands';
-import type { RuleBasedAssistantEngine } from '../domain/RuleBasedAssistantEngine';
 import {
   calendarTools,
   jsonInstructions,
@@ -72,7 +75,7 @@ export class OpenRouterAssistantEngine implements AssistantEngine {
   private lookup?: LookupChoice;
 
   constructor(
-    private readonly basic: RuleBasedAssistantEngine,
+    private readonly session: CalendarCommandSession,
     private readonly calendar: CalendarService,
     private readonly client: OpenRouterClient,
     private readonly connection: () => OpenRouterConnection,
@@ -81,6 +84,7 @@ export class OpenRouterAssistantEngine implements AssistantEngine {
 
   cancelRequest(): void {
     this.active?.abort();
+    this.session.cancelRequest?.();
   }
 
   resetConversation(): void {
@@ -92,7 +96,7 @@ export class OpenRouterAssistantEngine implements AssistantEngine {
     this.selectedId = undefined;
     this.awaitingClarification = false;
     this.lookup = undefined;
-    this.basic.resetConversation();
+    this.session.resetConversation();
   }
 
   private remember(prompt: string, reply: AssistantReply): AssistantReply {
@@ -135,13 +139,13 @@ export class OpenRouterAssistantEngine implements AssistantEngine {
       if (input.type !== 'text') {
         if (input.type === 'cancel' && this.lookup) {
           this.lookup = undefined;
-          this.basic.resetConversation();
+          this.session.resetConversation();
           return this.remember('cancel', {
             text: 'Cancelled the pending request.',
           });
         }
         if (input.type === 'select') return await this.select(input.id);
-        const reply = await this.basic.handle(input);
+        const reply = await this.session.handle(input);
         this.awaitingClarification = false;
         return this.remember(input.type, reply);
       }
@@ -156,7 +160,7 @@ export class OpenRouterAssistantEngine implements AssistantEngine {
       if (this.lookup) {
         if (control === 'cancel') {
           this.lookup = undefined;
-          this.basic.resetConversation();
+          this.session.resetConversation();
           return this.remember(prompt, {
             text: 'Cancelled the pending request.',
           });
@@ -171,13 +175,13 @@ export class OpenRouterAssistantEngine implements AssistantEngine {
         };
       }
       if (
-        this.basic.hasPendingRequest ||
+        this.session.hasPendingRequest ||
         (control &&
           !(this.awaitingClarification && /^(?:yes|no)[.!?]?$/i.test(prompt)))
       ) {
         const reply = control
-          ? await this.basic.handle({ type: control })
-          : this.basic.pendingPreview();
+          ? await this.session.handle({ type: control })
+          : this.session.pendingPreview();
         this.awaitingClarification = false;
         return this.remember(prompt, reply);
       }
@@ -279,7 +283,7 @@ export class OpenRouterAssistantEngine implements AssistantEngine {
         (error instanceof OpenRouterError && error.code === 'cancelled')
       ) {
         if (generation === this.generation) {
-          this.basic.resetConversation();
+          this.session.resetConversation();
           this.lookup = undefined;
           this.awaitingClarification = false;
         }
@@ -385,7 +389,7 @@ export class OpenRouterAssistantEngine implements AssistantEngine {
         throw new OpenRouterError('invalid-response');
       if (command.name === 'create_event') {
         if (readReply) throw new OpenRouterError('invalid-response');
-        return this.basic.proposeCommand(commandSchema.parse(command));
+        return this.session.proposeCommand(commandSchema.parse(command));
       }
       if (command.name === 'update_event' || command.name === 'delete_event') {
         if (readReply) throw new OpenRouterError('invalid-response');
@@ -404,15 +408,12 @@ export class OpenRouterAssistantEngine implements AssistantEngine {
             text: 'I need an existing event ID. Please search for the event and select its card first.',
           };
         }
-        if (
-          JSON.stringify(this.calendar.get(target.id)) !==
-          JSON.stringify(target)
-        )
+        if (!sameCalendarEvent(this.calendar.get(target.id), target))
           return {
             text: 'That event changed while AI was planning. Search for it again.',
           };
         if (command.name === 'delete_event')
-          return this.basic.proposeCommand(commandSchema.parse(command));
+          return this.session.proposeCommand(commandSchema.parse(command));
         const { changes, addTags, removeTags } = command.args;
         const updated = { ...eventInput(target), ...changes };
         if (addTags || removeTags) {
@@ -420,7 +421,7 @@ export class OpenRouterAssistantEngine implements AssistantEngine {
             ...new Set([...updated.tags, ...(addTags ?? [])]),
           ].filter((tag) => !removeTags?.includes(tag));
         }
-        return this.basic.proposeCommand(
+        return this.session.proposeCommand(
           commandSchema.parse({
             name: 'update_event',
             args: { id: target.id, event: updated },
@@ -429,7 +430,7 @@ export class OpenRouterAssistantEngine implements AssistantEngine {
       }
       const lookup = 'lookup' in command.args && command.args.lookup;
       const summary = command.name === 'get_events' && command.args.summary;
-      const reply = await this.basic.proposeCommand(
+      const reply = await this.session.proposeCommand(
         commandSchema.parse(toCalendarRead(command)),
         summary,
       );

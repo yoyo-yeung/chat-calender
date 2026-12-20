@@ -63,6 +63,22 @@ export function extractDate(
   text: string,
   now: Date,
 ): { when?: DateSelection; remainder: string } {
+  for (const match of text.matchAll(
+    /(?:^|[^\d-])\b(\d{1,2})[/-](\d{1,2})(?:[/-]\d{2,4})?\b/g,
+  )) {
+    const first = Number(match[1]);
+    const second = Number(match[2]);
+    if (
+      first > 0 &&
+      second > 0 &&
+      first <= 12 &&
+      second <= 12 &&
+      first !== second
+    )
+      throw new Error(
+        'That numeric date is ambiguous. Use a month name or YYYY-MM-DD.',
+      );
+  }
   const period = /\b(this|next|last)\s+(weekend|week|month)\b/i.exec(text);
   if (period) {
     const remainder =
@@ -75,7 +91,21 @@ export function extractDate(
     };
   }
 
-  const results = en.casual.parse(text, now, { forwardDate: true });
+  const parsed = en.casual.parse(text, now, { forwardDate: true });
+  // Chrono also treats words such as "night" in "night shift" as implied
+  // dates. Keep them in the title when a separate explicit date follows.
+  const hasExplicitDate = parsed.some((result) => hasDate(result.start));
+  const results = parsed.filter((result) => {
+    const suffix = text.slice(result.index + result.text.length);
+    const titlePart =
+      /^(?:morning|afternoon|evening|night)$/i.test(result.text) &&
+      !hasDate(result.start) &&
+      !timeFrom(result.start) &&
+      /^\s+(?!(?:and|or|to|through|until|on|at|from|for)\b)[a-z]+/i.test(
+        suffix,
+      );
+    return !(hasExplicitDate && titlePart);
+  });
   if (!results.length) return { remainder: text };
   const first = results[0];
   const second = results[1];

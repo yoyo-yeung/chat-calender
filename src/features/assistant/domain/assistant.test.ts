@@ -359,3 +359,59 @@ describe('conversation flows', () => {
     expect(calendar.list()).toHaveLength(1);
   });
 });
+
+describe('conversation safety regressions', () => {
+  it('rejects ambiguous numeric dates and accepts ISO dates', () => {
+    const { send, calendar } = fixture();
+    const reply = send('Add lunch on 03/04/2027 at noon');
+    expect(reply.text).toContain('ambiguous');
+    expect(reply.preview).toBeUndefined();
+    expect(calendar.list()).toEqual([]);
+    expect(send('Add lunch on 2027-04-03 at noon').preview?.event.start).toBe(
+      '2027-04-03T12:00:00.000Z',
+    );
+  });
+
+  it('preserves overnight dates and prevents double confirmation', () => {
+    const { send, calendar } = fixture();
+    const reply = send('Add night shift tomorrow 11 pm to 1 am');
+    expect(reply.preview?.event).toMatchObject({
+      start: '2026-12-20T23:00:00.000Z',
+      end: '2026-12-21T01:00:00.000Z',
+    });
+    send('confirm');
+    expect(send('confirm').text).toContain('no action');
+    expect(calendar.list()).toHaveLength(1);
+    const duplicate = send('Add night shift tomorrow 11 pm to 1 am');
+    expect(duplicate.text).toContain('same title and dates');
+    send('cancel');
+    expect(calendar.list()).toHaveLength(1);
+  });
+
+  it('validates ranges across explicit offsets and rejects unknown command fields', () => {
+    expect(
+      commandSchema.safeParse({
+        name: 'get_events',
+        args: {
+          start: '2026-12-19T09:00:00+01:00',
+          end: '2026-12-19T08:30:00Z',
+        },
+      }).success,
+    ).toBe(true);
+    expect(
+      commandSchema.safeParse({
+        name: 'get_events',
+        args: {
+          start: '2026-12-19T09:00:00Z',
+          end: '2026-12-19T09:30:00+01:00',
+        },
+      }).success,
+    ).toBe(false);
+    expect(
+      commandSchema.safeParse({
+        name: 'delete_event',
+        args: { id: 'x', confirmed: true },
+      }).success,
+    ).toBe(false);
+  });
+});

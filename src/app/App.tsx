@@ -8,11 +8,8 @@ import {
 import { useStore } from 'zustand';
 import type FullCalendar from '@fullcalendar/react';
 import { AssistantPanel } from '../features/assistant/components/AssistantPanel';
-import { RuleBasedAssistantEngine } from '../features/assistant/domain/RuleBasedAssistantEngine';
-import {
-  OpenRouterAssistantEngine,
-  type OpenRouterConnection,
-} from '../features/assistant/openrouter/OpenRouterAssistantEngine';
+import { createAssistantSession } from '../features/assistant/application/assistantSession';
+import type { OpenRouterConnection } from '../features/assistant/openrouter/OpenRouterAssistantEngine';
 import {
   OpenRouterClient,
   DEFAULT_OPENROUTER_MODEL,
@@ -76,15 +73,6 @@ export function App() {
     semantic.subscribe,
     semantic.getSnapshot,
   );
-  const [assistant] = useState(
-    () =>
-      new RuleBasedAssistantEngine(
-        store.getState().service,
-        () => store.getState().reload(),
-        undefined,
-        semantic,
-      ),
-  );
   const [openRouterClient] = useState(() => new OpenRouterClient());
   const [connection, setConnection] = useState<OpenRouterConnection>({
     key: '',
@@ -93,14 +81,14 @@ export function App() {
   const connectionRef = useRef(connection);
   const [assistantMode, setAssistantMode] = useState<'basic' | 'ai'>('basic');
   const [aiSettingsOpen, setAiSettingsOpen] = useState(false);
-  const [aiAssistant] = useState(
-    () =>
-      new OpenRouterAssistantEngine(
-        assistant,
-        store.getState().service,
-        openRouterClient,
-        () => connectionRef.current,
-      ),
+  const [assistantSession] = useState(() =>
+    createAssistantSession(
+      store.getState().service,
+      () => store.getState().reload(),
+      semantic,
+      openRouterClient,
+      () => connectionRef.current,
+    ),
   );
   const calendarRef = useRef<FullCalendar>(null);
   const [selectedDate, setSelectedDate] = useState(() => localDate(new Date()));
@@ -134,7 +122,13 @@ export function App() {
     if (from > through)
       return { error: 'The through date must be on or after the from date.' };
     const start = new Date(from + 'T00:00:00');
-    const end = new Date(addDays(through, 1) + 'T00:00:00');
+    let end: Date;
+    try {
+      end = new Date(addDays(through, 1) + 'T00:00:00');
+      addDays(from, 0);
+    } catch {
+      return { error: 'Enter valid calendar dates.' };
+    }
     if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()))
       return { error: 'Enter valid calendar dates.' };
     const range = searchRangeSchema.safeParse({
@@ -166,10 +160,10 @@ export function App() {
     semanticRun.attempt === searchAttempt
       ? semanticRun.result
       : undefined;
-  const keywordEvents = filterEvents(
-    filterCandidates(calendar.events, criteria),
-    query,
-    'all',
+  const keywordEvents = useMemo(
+    () =>
+      filterEvents(filterCandidates(calendar.events, criteria), query, 'all'),
+    [calendar.events, criteria, query],
   );
   const visibleEvents = currentRun?.events ?? keywordEvents;
 
@@ -256,7 +250,7 @@ export function App() {
     calendarRef.current?.getApi().updateSize();
   }, [assistantOpen]);
 
-  useEffect(() => () => aiAssistant.cancelRequest(), [aiAssistant]);
+  useEffect(() => () => assistantSession.cancel(), [assistantSession]);
 
   function changeAssistantMode(mode: 'basic' | 'ai') {
     if (mode === assistantMode) return;
@@ -264,7 +258,7 @@ export function App() {
       setAiSettingsOpen(true);
       return;
     }
-    aiAssistant.resetConversation();
+    assistantSession.reset();
     setAssistantMode(mode);
   }
 
@@ -277,7 +271,7 @@ export function App() {
     connectionRef.current = next;
     setConnection(next);
     if (assistantMode === 'ai') {
-      aiAssistant.resetConversation();
+      assistantSession.reset();
       setAssistantMode('basic');
     }
   }
@@ -392,6 +386,7 @@ export function App() {
           category={category}
           onQuery={(value) => {
             setQuery(value);
+            if (semanticActive) semantic.cancelSearch();
             setSemanticActive(false);
           }}
           onCategory={setCategory}
@@ -407,7 +402,10 @@ export function App() {
             setSemanticActive(true);
             setSearchAttempt((attempt) => attempt + 1);
           }}
-          onKeywordSearch={() => setSemanticActive(false)}
+          onKeywordSearch={() => {
+            semantic.cancelSearch();
+            setSemanticActive(false);
+          }}
           onToggleSemantic={toggleSemantic}
           onClearSemantic={clearSemantic}
           events={visibleEvents}
@@ -444,7 +442,7 @@ export function App() {
         <AssistantPanel
           key={assistantMode}
           expanded={assistantOpen}
-          engine={assistantMode === 'ai' ? aiAssistant : assistant}
+          engine={assistantSession[assistantMode]}
           mode={assistantMode}
           onBasicMode={() => changeAssistantMode('basic')}
           onAiSettings={() => setAiSettingsOpen(true)}
@@ -490,8 +488,8 @@ export function App() {
         <EventEditor
           {...editor}
           onClose={() => setEditor(null)}
-          onSave={calendar.saveEvent}
-          onDelete={calendar.deleteEvent}
+          onSave={(input, id) => calendar.saveEvent(input, id, editor.event)}
+          onDelete={(id) => calendar.deleteEvent(id, editor.event)}
         />
       )}
     </div>

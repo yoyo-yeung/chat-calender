@@ -31,6 +31,21 @@ export interface AssistantEngine {
   cancelRequest?(): void;
 }
 
+// A planner depends only on the shared local command/confirmation lifecycle.
+export interface CalendarCommandSession {
+  readonly hasPendingRequest: boolean;
+  handle(
+    input: Exclude<AssistantInput, { type: 'text' }>,
+  ): AssistantReply | Promise<AssistantReply>;
+  proposeCommand(
+    input: unknown,
+    summary?: boolean,
+  ): AssistantReply | Promise<AssistantReply>;
+  pendingPreview(): AssistantReply;
+  resetConversation(): void;
+  cancelRequest?(): void;
+}
+
 export function assistantControl(
   text: string,
 ): 'confirm' | 'cancel' | 'undo' | undefined {

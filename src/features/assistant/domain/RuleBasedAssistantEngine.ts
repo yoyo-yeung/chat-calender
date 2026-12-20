@@ -5,6 +5,8 @@ import {
   categories,
   errorMessage,
   eventInputSchema,
+  sameCalendarEvent,
+  sameEventSchedule,
   type CalendarEvent,
   type EventInput,
 } from '../../calendar/domain/event';
@@ -13,6 +15,7 @@ import type {
   AssistantEngine,
   AssistantInput,
   AssistantReply,
+  CalendarCommandSession,
   MutationPreview,
 } from './AssistantEngine';
 import {
@@ -56,10 +59,6 @@ type Pending =
 
 const unsupported =
   'I can create, move, rename, delete, find and summarise calendar events, check conflicts, or find free time. Try one calendar request at a time.';
-const sameEvent = (
-  first: CalendarEvent | undefined,
-  second: CalendarEvent | undefined,
-) => JSON.stringify(first) === JSON.stringify(second);
 const ordered = (events: CalendarEvent[]) =>
   [...events].sort((a, b) => a.start.localeCompare(b.start));
 
@@ -151,8 +150,11 @@ function moveEvent(
   return eventInputSchema.parse({ ...input, start, end });
 }
 
-export class RuleBasedAssistantEngine implements AssistantEngine {
+export class RuleBasedAssistantEngine
+  implements AssistantEngine, CalendarCommandSession
+{
   private pending: Pending | null = null;
+  private semanticPending = 0;
   private selectedId?: string;
   private selectableIds = new Set<string>();
   private history: MutationResult[] = [];
@@ -181,6 +183,10 @@ export class RuleBasedAssistantEngine implements AssistantEngine {
     } catch (error) {
       return this.reply(errorMessage(error));
     }
+  }
+
+  cancelRequest(): void {
+    if (this.semanticPending) this.semanticSearch?.cancelSearch?.();
   }
 
   get hasPendingRequest(): boolean {
@@ -479,21 +485,17 @@ export class RuleBasedAssistantEngine implements AssistantEngine {
     }
     const title = target.title.toLowerCase();
     const range = target.when ? dateRange(target.when) : undefined;
-    const rangeIds =
-      range &&
-      new Set(
-        this.calendar
-          .queryRange(new Date(range.start), new Date(range.end))
-          .map((event) => event.id),
-      );
     return ordered(
       this.calendar
-        .search(target.title)
-        .filter(
-          (event) =>
-            event.title.toLowerCase().includes(title) &&
-            (!rangeIds || rangeIds.has(event.id)),
-        ),
+        .search(
+          target.title,
+          'all',
+          range && {
+            start: new Date(range.start),
+            end: new Date(range.end),
+          },
+        )
+        .filter((event) => event.title.toLowerCase().includes(title)),
     );
   }
 
@@ -595,6 +597,9 @@ export class RuleBasedAssistantEngine implements AssistantEngine {
         : valid.name === 'update_event'
           ? 'update'
           : 'delete';
+    const duplicate =
+      action === 'create' &&
+      conflicts.some((existing) => sameEventSchedule(existing, event));
     const preview: MutationPreview = {
       action,
       event,
@@ -603,7 +608,7 @@ export class RuleBasedAssistantEngine implements AssistantEngine {
     };
     this.pending = { kind: 'confirm', command: valid, before, preview };
     return this.reply(
-      `Review the proposed ${action === 'delete' ? 'deletion' : action === 'create' ? 'event' : 'change'} and confirm.${conflicts.length ? ` It overlaps ${conflicts.length} existing event(s).` : ''}`,
+      `Review the proposed ${action === 'delete' ? 'deletion' : action === 'create' ? 'event' : 'change'} and confirm.${conflicts.length ? ` It overlaps ${conflicts.length} existing event(s).` : ''}${duplicate ? ' An event with the same title and dates already exists.' : ''}`,
     );
   }
 
@@ -611,7 +616,7 @@ export class RuleBasedAssistantEngine implements AssistantEngine {
     if (this.pending?.kind !== 'confirm')
       return this.reply('There is no action awaiting confirmation.');
     const { command, before, preview } = this.pending;
-    if (before && !sameEvent(this.calendar.get(before.id), before)) {
+    if (before && !sameCalendarEvent(this.calendar.get(before.id), before)) {
       this.pending = null;
       return this.reply(
         'The event changed since the preview. Please request the change again.',
@@ -678,7 +683,7 @@ export class RuleBasedAssistantEngine implements AssistantEngine {
     const mutation = this.history.at(-1);
     if (!mutation) return this.reply('There is no assistant change to undo.');
     const { before, after } = mutation;
-    if (after && !sameEvent(this.calendar.get(after.id), after)) {
+    if (after && !sameCalendarEvent(this.calendar.get(after.id), after)) {
       return this.reply(
         'That event has changed since the assistant operation. Undo would overwrite newer changes.',
       );
@@ -703,6 +708,7 @@ export class RuleBasedAssistantEngine implements AssistantEngine {
         throw new Error('Invalid search command.');
       const { keyword, category, range } = args.args;
       if (this.semanticSearch) {
+        this.semanticPending++;
         return this.semanticSearch
           .search({ keyword, category, range })
           .then((result) => {
@@ -715,7 +721,10 @@ export class RuleBasedAssistantEngine implements AssistantEngine {
               events: result.events,
             });
           })
-          .catch((error) => this.reply(errorMessage(error)));
+          .catch((error) => this.reply(errorMessage(error)))
+          .finally(() => {
+            this.semanticPending--;
+          });
       }
       const fallback = executeCommand(this.calendar, command);
       if (fallback.kind === 'events') {
