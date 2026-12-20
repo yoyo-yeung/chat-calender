@@ -1,4 +1,4 @@
-import { EMBEDDING_DIMENSIONS } from '../domain/model';
+import { isEmbeddingVector } from '../domain/model';
 import type {
   Embedder,
   EmbeddingRequest,
@@ -27,9 +27,32 @@ export class WorkerEmbedder implements Embedder {
       { type: 'module' },
     );
     worker.onmessage = (event: MessageEvent<EmbeddingResponse>) => {
+      if (worker !== this.worker) return;
       const message = event.data;
+      if (!message || typeof message !== 'object') {
+        this.fail(new Error('Invalid embedding worker response.'));
+        return;
+      }
       if (message.type === 'progress') {
-        this.onProgress(message.progress);
+        const progress = message.progress;
+        if (
+          !progress ||
+          !['loading', 'downloading', 'ready'].includes(progress.phase) ||
+          (progress.file !== undefined && typeof progress.file !== 'string') ||
+          (progress.percent !== undefined &&
+            typeof progress.percent !== 'number')
+        ) {
+          this.fail(new Error('Invalid embedding worker progress.'));
+          return;
+        }
+        this.onProgress(progress);
+        return;
+      }
+      if (
+        (message.type !== 'result' && message.type !== 'error') ||
+        !Number.isSafeInteger(message.id)
+      ) {
+        this.fail(new Error('Invalid embedding worker response.'));
         return;
       }
       const pending = this.pending.get(message.id);
@@ -37,30 +60,35 @@ export class WorkerEmbedder implements Embedder {
       this.pending.delete(message.id);
       clearTimeout(pending.timer);
       if (message.type === 'error') {
-        pending.reject(new Error(message.message));
+        pending.reject(
+          new Error(
+            typeof message.message === 'string'
+              ? message.message
+              : 'Semantic model failed.',
+          ),
+        );
         return;
       }
       if (
         !Array.isArray(message.vectors) ||
         message.vectors.length !== pending.count ||
-        message.vectors.some(
-          (vector) =>
-            !Array.isArray(vector) ||
-            vector.length !== EMBEDDING_DIMENSIONS ||
-            !vector.every(Number.isFinite),
-        )
+        message.vectors.some((vector) => !isEmbeddingVector(vector))
       ) {
         pending.reject(new Error('Invalid embedding worker response.'));
         return;
       }
       pending.resolve(message.vectors);
     };
-    worker.onerror = () =>
-      this.fail(new Error('The semantic model worker could not run.'));
-    worker.onmessageerror = () =>
-      this.fail(
-        new Error('The semantic model worker response could not be read.'),
-      );
+    worker.onerror = () => {
+      if (worker === this.worker)
+        this.fail(new Error('The semantic model worker could not run.'));
+    };
+    worker.onmessageerror = () => {
+      if (worker === this.worker)
+        this.fail(
+          new Error('The semantic model worker response could not be read.'),
+        );
+    };
     this.worker = worker;
     return worker;
   }

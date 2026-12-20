@@ -302,3 +302,32 @@ describe('assistant semantic integration', () => {
     expect(reply.events?.map((event) => event.id)).toEqual(['interview']);
   });
 });
+
+it('stops interrupted semantic inference without automatically restarting the model', async () => {
+  const { semantic, embed, stop } = fixture(evaluationEvents.slice(0, 1));
+  let release!: (vectors: number[][]) => void;
+  let started!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  embed.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        release = resolve;
+        started();
+      }),
+  );
+  const pending = semantic.search({ keyword: 'career development' });
+  await ready;
+  semantic.cancelSearch();
+  release([vector(1)]);
+  const result = await pending;
+  expect(result.mode).toBe('keyword');
+  expect(result.note).toContain('stopped');
+  expect(embed).toHaveBeenCalledTimes(1);
+  expect(stop).toHaveBeenCalledOnce();
+  expect(semantic.getSnapshot().phase).toBe('idle');
+  expect((await semantic.search({ keyword: 'career development' })).mode).toBe(
+    'semantic',
+  );
+});

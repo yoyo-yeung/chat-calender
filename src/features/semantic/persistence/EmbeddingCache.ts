@@ -1,5 +1,5 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
-import { EMBEDDING_DIMENSIONS } from '../domain/model';
+import { isEmbeddingVector } from '../domain/model';
 
 export interface CachedEmbedding {
   id: string;
@@ -10,10 +10,12 @@ export interface CachedEmbedding {
 
 export interface EmbeddingCache {
   list(): Promise<CachedEmbedding[]>;
+  ids(): Promise<string[]>;
   put(records: CachedEmbedding[]): Promise<void>;
   prune(
     fingerprints: ReadonlyMap<string, string>,
     modelVersion: string,
+    cachedIds: ReadonlySet<string>,
   ): Promise<void>;
   clear(): Promise<void>;
 }
@@ -30,10 +32,7 @@ export function validEmbedding(
   return (
     record.fingerprint === fingerprint &&
     record.modelVersion === modelVersion &&
-    Array.isArray(record.vector) &&
-    record.vector.length === EMBEDDING_DIMENSIONS &&
-    record.vector.every(Number.isFinite) &&
-    record.vector.some((value) => value !== 0)
+    isEmbeddingVector(record.vector)
   );
 }
 
@@ -58,6 +57,10 @@ export class IndexedDbEmbeddingCache implements EmbeddingCache {
     return (await this.open()).getAll('embeddings');
   }
 
+  async ids(): Promise<string[]> {
+    return (await this.open()).getAllKeys('embeddings');
+  }
+
   async put(records: CachedEmbedding[]): Promise<void> {
     const tx = (await this.open()).transaction('embeddings', 'readwrite');
     await Promise.all([
@@ -69,10 +72,12 @@ export class IndexedDbEmbeddingCache implements EmbeddingCache {
   async prune(
     fingerprints: ReadonlyMap<string, string>,
     modelVersion: string,
+    cachedIds: ReadonlySet<string>,
   ): Promise<void> {
     const tx = (await this.open()).transaction('embeddings', 'readwrite');
     const records = await tx.store.getAll();
     const stale = records.filter((record) => {
+      if (!cachedIds.has(record.id)) return false;
       const fingerprint = fingerprints.get(record.id);
       return (
         fingerprint === undefined ||

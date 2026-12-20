@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import {
-  eventsOverlap,
+  filterEventsInRange,
   filterEvents,
   type CalendarService,
 } from '../../calendar/domain/CalendarService';
@@ -16,7 +16,7 @@ import {
 } from '../persistence/EmbeddingCache';
 import { WorkerEmbedder } from '../worker/WorkerEmbedder';
 import type { Embedder, ModelProgress } from '../worker/protocol';
-import { EMBEDDING_DIMENSIONS, MODEL_CACHE, MODEL_VERSION } from './model';
+import { isEmbeddingVector, MODEL_CACHE, MODEL_VERSION } from './model';
 import { contentFingerprint, eventText, rankEmbeddings } from './ranking';
 
 export const searchRangeSchema = z
@@ -45,6 +45,7 @@ export interface SemanticResult {
 
 export interface SemanticSearchProvider {
   search(query: SemanticQuery): Promise<SemanticResult>;
+  cancelSearch?(): void;
 }
 
 export interface SemanticStatus {
@@ -67,8 +68,12 @@ export function filterCandidates(
 ): CalendarEvent[] {
   const matching = filterEvents(events, '', filters.category ?? 'all');
   if (!filters.range) return matching;
-  const range = { ...searchRangeSchema.parse(filters.range), allDay: false };
-  return matching.filter((event) => eventsOverlap(event, range));
+  const range = searchRangeSchema.parse(filters.range);
+  return filterEventsInRange(
+    matching,
+    new Date(range.start),
+    new Date(range.end),
+  );
 }
 
 async function fingerprints(
@@ -80,15 +85,6 @@ async function fingerprints(
         async (event) => [event.id, await contentFingerprint(event)] as const,
       ),
     ),
-  );
-}
-
-function validVector(vector: number[]): boolean {
-  return (
-    Array.isArray(vector) &&
-    vector.length === EMBEDDING_DIMENSIONS &&
-    vector.every(Number.isFinite) &&
-    vector.some((value) => value !== 0)
   );
 }
 
@@ -104,6 +100,7 @@ export class SemanticSearch implements SemanticSearchProvider {
   private state: SemanticStatus;
   private listeners = new Set<() => void>();
   private generation = 0;
+  private cancellation = 0;
   private stopped = false;
   private syncVersion = 0;
   private cacheQueue: Promise<void> = Promise.resolve();
@@ -162,9 +159,13 @@ export class SemanticSearch implements SemanticSearchProvider {
     try {
       await this.withCache(async () => {
         if (version !== this.syncVersion) return;
-        const keys = await fingerprints(events);
+        const cachedIds = new Set(await this.cache.ids());
+        if (!cachedIds.size || version !== this.syncVersion) return;
+        const keys = await fingerprints(
+          events.filter((event) => cachedIds.has(event.id)),
+        );
         if (version !== this.syncVersion) return;
-        await this.cache.prune(keys, MODEL_VERSION);
+        await this.cache.prune(keys, MODEL_VERSION, cachedIds);
       });
     } catch {
       // Storage may be unavailable; every lookup independently checks the fingerprint.
@@ -175,18 +176,29 @@ export class SemanticSearch implements SemanticSearchProvider {
     if (this.state.phase === 'clearing' || enabled === this.state.enabled)
       return;
     ++this.generation;
-    if (!enabled) this.embedder.stop();
+    if (!enabled) {
+      ++this.cancellation;
+      this.embedder.stop();
+    }
     this.publish({ enabled, phase: 'idle' });
+  }
+
+  cancelSearch() {
+    ++this.generation;
+    ++this.cancellation;
+    this.embedder.stop();
+    if (this.state.phase !== 'clearing')
+      this.publish({ enabled: this.state.enabled, phase: 'idle' });
   }
 
   stop() {
     this.stopped = true;
-    ++this.generation;
-    this.embedder.stop();
+    this.cancelSearch();
   }
 
   async clear(): Promise<void> {
     ++this.generation;
+    ++this.cancellation;
     this.embedder.stop();
     this.publish({ enabled: false, phase: 'clearing' });
     const results = await Promise.allSettled([
@@ -219,6 +231,7 @@ export class SemanticSearch implements SemanticSearchProvider {
 
   async search(input: SemanticQuery): Promise<SemanticResult> {
     const query = semanticSearchSchema.parse(input);
+    const cancellation = this.cancellation;
     if (!this.state.enabled || this.stopped)
       return this.keywordResult(
         query,
@@ -227,6 +240,11 @@ export class SemanticSearch implements SemanticSearchProvider {
 
     // Retry once if calendar contents change while inference is in flight.
     for (let attempt = 0; attempt < 2; attempt++) {
+      if (cancellation !== this.cancellation)
+        return this.keywordResult(
+          query,
+          'Semantic search stopped. Showing keyword matches.',
+        );
       if (!this.state.enabled || this.stopped)
         return this.keywordResult(
           query,
@@ -257,6 +275,11 @@ export class SemanticSearch implements SemanticSearchProvider {
         );
       }
     }
+    if (cancellation !== this.cancellation)
+      return this.keywordResult(
+        query,
+        'Semantic search stopped. Showing keyword matches.',
+      );
     if (this.state.enabled && !this.stopped)
       this.publish({ enabled: true, phase: 'idle' });
     return this.keywordResult(
@@ -306,7 +329,7 @@ export class SemanticSearch implements SemanticSearchProvider {
 
     if (!this.stillCurrent(generation, snapshot)) return null;
     const [queryVector] = await this.embedder.embed([query.keyword]);
-    if (!validVector(queryVector))
+    if (!isEmbeddingVector(queryVector))
       throw new Error('The model returned an invalid query embedding.');
 
     // Bounded batches limit temporary memory use on smaller devices.
@@ -316,7 +339,7 @@ export class SemanticSearch implements SemanticSearchProvider {
       const vectors = await this.embedder.embed(batch.map(eventText));
       if (
         vectors.length !== batch.length ||
-        vectors.some((vector) => !validVector(vector))
+        vectors.some((vector) => !isEmbeddingVector(vector))
       ) {
         throw new Error('The model returned invalid event embeddings.');
       }
