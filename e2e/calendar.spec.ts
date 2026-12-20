@@ -70,16 +70,18 @@ async function mockWorker(context: BrowserContext, fail = false) {
   );
 }
 
-test.beforeEach(async ({ context, page }) => {
+test.beforeEach(async ({ context, page, baseURL }) => {
+  const site = new URL(baseURL!);
   await context.route('**/*', (route) => {
     const url = new URL(route.request().url());
-    return url.origin === 'http://127.0.0.1:4178' &&
+    return url.origin === site.origin &&
+      url.pathname.startsWith(site.pathname) &&
       !url.pathname.endsWith('.wasm')
       ? route.continue()
       : route.abort();
   });
   await page.clock.setFixedTime(new Date(now));
-  await page.goto('/');
+  await page.goto('./');
   await expect(
     page.getByRole('heading', { name: 'DayPilot', exact: true }),
   ).toBeVisible();
@@ -380,7 +382,7 @@ test('rejects a stale manual edit after another tab changes the event', async ({
   await eventButton(page, 'Design review').click();
   const editor = page.getByRole('dialog', { name: 'Edit event' });
   const otherTab = await context.newPage();
-  await otherTab.goto('/');
+  await otherTab.goto('./');
   await otherTab.evaluate(
     ({ storageKey, design }) =>
       localStorage.setItem(
@@ -496,4 +498,64 @@ test('loads useful demo data only into an empty calendar', async ({ page }) => {
   await expect(
     page.getByRole('button', { name: 'Load sample events' }),
   ).toHaveCount(0);
+});
+
+test('serves the Pages subpath, static runtime assets and calendar navigation', async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  const site = new URL(baseURL!);
+  const [entry, stylesheet, favicon] = await page.evaluate(() => [
+    document.querySelector<HTMLScriptElement>('script[type="module"]')!.src,
+    document.querySelector<HTMLLinkElement>('link[rel="stylesheet"]')!.href,
+    document.querySelector<HTMLLinkElement>('link[rel="icon"]')!.href,
+  ]);
+  for (const asset of [entry, stylesheet, favicon]) {
+    expect(asset.startsWith(site.href)).toBe(true);
+    expect((await request.head(asset)).ok()).toBe(true);
+  }
+
+  // Resolve the real worker and ONNX runtime paths from production modules.
+  const bundle = await (await request.get(entry)).text();
+  const workerName = bundle.match(/embedding\.worker-[\w-]+\.js/)?.[0];
+  expect(workerName).toBeTruthy();
+  const workerURL = new URL('assets/' + workerName, site);
+  const worker = await request.get(workerURL.href);
+  expect(worker.ok()).toBe(true);
+  const source = await worker.text();
+  for (const [extension, mime] of [
+    ['wasm', 'application/wasm'],
+    ['mjs', 'text/javascript'],
+  ]) {
+    const name = source.match(
+      new RegExp('ort-wasm-simd-threaded\\.jsep-[\\w-]+\\.' + extension),
+    )?.[0];
+    expect(name).toBeTruthy();
+    const asset = await request.head(new URL(name!, workerURL).href);
+    expect(asset.ok()).toBe(true);
+    expect(asset.headers()['content-type']).toContain(mime);
+    expect(Number(asset.headers()['content-length'])).toBeGreaterThan(0);
+  }
+  expect(
+    (await request.get(new URL('/assets/missing.js', site).href)).status(),
+  ).toBe(404);
+  expect((await request.get(new URL('missing.js', site).href)).status()).toBe(
+    404,
+  );
+
+  await page.getByRole('button', { name: 'Week', exact: true }).click();
+  await expect(page.locator('.fc-timeGridWeek-view')).toBeVisible();
+  await page.getByRole('button', { name: 'Day', exact: true }).click();
+  await expect(page.locator('.fc-timeGridDay-view')).toBeVisible();
+  await page.getByRole('button', { name: 'Month', exact: true }).click();
+  await expect(page.locator('.fc-dayGridMonth-view')).toBeVisible();
+  await page.getByRole('button', { name: 'Next Month', exact: true }).click();
+  await page.getByRole('button', { name: 'Today', exact: true }).click();
+  await expect(page).toHaveURL(site.href);
+  await page.reload();
+  await expect(
+    page.getByRole('region', { name: 'Calendar', exact: true }),
+  ).toBeVisible();
+  await expect(page).toHaveURL(site.href);
 });

@@ -63,4 +63,7 @@
 - [x] Document measured build sizes, test results and remaining limitations in [the engineering review](docs/engineering-review.md).
 - [ ] Verify additional browser engines and assistive technology on the deployed build.
 - [ ] Evaluate fully offline application loading and persistent static asset caching.
-- [ ] Publish and test the static build on GitHub Pages.
+- [x] Configure checks-gated GitHub Pages deployment and verify the built files, model assets and navigation under the repository subpath locally.
+- [x] Prepare the portfolio README, actual screenshots, AI design and testing documentation, and MIT project licence.
+- [x] Enable GitHub Actions as the Pages publishing source.
+- [ ] Push the release and verify the live public URL.
