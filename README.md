@@ -55,7 +55,7 @@ For example, with an empty calendar:
 >
 > **DayPilot:** Created “lunch”.
 
-When an existing event reference matches multiple records, the assistant displays choices. Select the intended event, review the preview and confirm or cancel.
+When an AI update matches multiple records, DayPilot can display a proposed update for each event with its own **Confirm update** button. Choose the event whose change you want to apply. If the model first returns a plain event list, selecting a card continues the original edit request. Deletion still requires an explicit confirmation preview.
 
 In AI mode, follow-ups such as “Add the tag follow-up to my technical interview” can propose a partial field update while preserving the event's other fields. Model wording and retrieval results vary. All mutations use the same local preview, confirmation and validation lifecycle.
 

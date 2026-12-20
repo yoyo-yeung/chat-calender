@@ -6,6 +6,7 @@ export type AssistantInput =
   | { type: 'confirm' }
   | { type: 'cancel' }
   | { type: 'select'; id: string }
+  | { type: 'confirm-update'; id: string }
   | { type: 'undo' };
 
 export interface MutationPreview {
@@ -19,6 +20,7 @@ export interface AssistantReply {
   text: string;
   events?: CalendarEvent[];
   choices?: CalendarEvent[];
+  updateChoices?: { id: string; preview: MutationPreview }[];
   slots?: TimeSlot[];
   preview?: MutationPreview;
   canUndo?: boolean;
@@ -41,6 +43,7 @@ export interface CalendarCommandSession {
     input: unknown,
     summary?: boolean,
   ): AssistantReply | Promise<AssistantReply>;
+  previewCommand(input: unknown): MutationPreview;
   pendingPreview(): AssistantReply;
   resetConversation(): void;
   cancelRequest?(): void;

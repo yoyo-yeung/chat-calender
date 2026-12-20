@@ -182,4 +182,121 @@ describe('optional OpenRouter settings and calendar workflow', () => {
     expect(screen.getByText('Local · Basic')).toBeInTheDocument();
     expect(repository.load()).toHaveLength(1);
   }, 15_000);
+  it('confirms one of several proposed tag updates directly from its card', async () => {
+    const temporaryCredential = crypto.randomUUID();
+    const repository = new LocalStorageEventRepository();
+    const first = {
+      id: 'event-interview',
+      title: 'Technical interview',
+      description: '',
+      tags: ['career'],
+      category: 'work' as const,
+      allDay: false as const,
+      start: '2026-12-20T10:00:00.000Z',
+      end: '2026-12-20T11:00:00.000Z',
+    };
+    const second = {
+      ...first,
+      id: 'event-review',
+      title: 'Portfolio review',
+      tags: ['portfolio'],
+      start: '2026-12-20T14:00:00.000Z',
+      end: '2026-12-20T15:00:00.000Z',
+    };
+    repository.save([first, second]);
+    const completionRequests = vi.fn();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async (url) => {
+        if (String(url).endsWith('/models'))
+          return new Response(
+            JSON.stringify({
+              data: [
+                {
+                  id: DEFAULT_OPENROUTER_MODEL,
+                  name: 'Free Models Router',
+                  pricing: { prompt: '0', completion: '0' },
+                  supported_parameters: ['tools'],
+                  architecture: {
+                    input_modalities: ['text'],
+                    output_modalities: ['text'],
+                  },
+                },
+              ],
+            }),
+          );
+        if (String(url).endsWith('/chat/completions')) {
+          completionRequests();
+          return new Response(
+            JSON.stringify({
+              choices: [
+                {
+                  message: {
+                    tool_calls: [
+                      {
+                        id: 'test-call',
+                        type: 'function',
+                        function: {
+                          name: 'get_events',
+                          arguments: JSON.stringify({
+                            start: '2026-12-20T00:00:00Z',
+                            end: '2026-12-21T00:00:00Z',
+                            lookup: true,
+                            update: { addTags: ['follow-up'] },
+                          }),
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+          );
+        }
+        throw new Error('Unexpected request');
+      }),
+    );
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(screen.getByRole('button', { name: 'AI settings' }));
+    const settings = screen.getByRole('dialog', {
+      name: 'AI assistant settings',
+    });
+    await within(settings).findByRole('option', { name: /Free Models Router/ });
+    await user.type(
+      within(settings).getByLabelText('OpenRouter API key'),
+      temporaryCredential,
+    );
+    await user.click(
+      within(settings).getByRole('button', { name: 'Save key' }),
+    );
+    await user.click(
+      within(settings).getByRole('button', { name: 'Enable AI mode' }),
+    );
+    const assistant = screen.getByRole('complementary', {
+      name: 'DayPilot assistant',
+    });
+    await user.type(
+      within(assistant).getByRole('textbox', { name: 'Message DayPilot' }),
+      "Add the tag follow-up to tomorrow's event{Enter}",
+    );
+    const confirm = await within(assistant).findByRole('button', {
+      name: /Confirm update to Portfolio review/,
+    });
+    expect(
+      within(assistant).getByRole('button', {
+        name: /Confirm update to Technical interview/,
+      }),
+    ).toBeInTheDocument();
+    expect(repository.load()).toEqual([first, second]);
+    await user.click(confirm);
+    expect(
+      await within(assistant).findByText('Updated “Portfolio review”.'),
+    ).toBeInTheDocument();
+    expect(repository.load()).toEqual([
+      first,
+      { ...second, tags: ['portfolio', 'follow-up'] },
+    ]);
+    expect(completionRequests).toHaveBeenCalledOnce();
+  }, 15000);
 });

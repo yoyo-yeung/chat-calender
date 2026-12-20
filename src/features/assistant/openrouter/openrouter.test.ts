@@ -480,7 +480,7 @@ describe('AI assistant conversation and shared safety', () => {
     );
     const ambiguous = await send('Delete my gym session');
     expect(ambiguous.choices).toHaveLength(2);
-    expect(api.bodies).toHaveLength(1);
+    expect(api.bodies).toHaveLength(2);
     expect(calendar.list()).toHaveLength(2);
     expect((await send('yes')).choices).toHaveLength(2);
     expect(calendar.list()).toHaveLength(2);
@@ -595,7 +595,7 @@ describe('AI assistant conversation and shared safety', () => {
 
   it('handles a short tag-edit follow-up on a selected item without date clarification', async () => {
     const { send, engine, calendar } = fixture([
-      completion(tool('search_events', { keyword: 'Lunch' })),
+      completion(tool('search_events', { keyword: 'Lunch', lookup: false })),
       completion({
         content: JSON.stringify({ kind: 'answer', text: 'Found lunch.' }),
       }),
@@ -619,6 +619,192 @@ describe('AI assistant conversation and shared safety', () => {
       ...event,
       tags: ['existing', 'yes'],
     });
+  });
+
+  it('previews a tag edit for every matching event and confirms only the selected update locally', async () => {
+    const { send, engine, calendar, api, onMutation } = fixture([
+      completion(
+        tool('get_events', {
+          start: '2026-12-20T00:00:00Z',
+          end: '2026-12-21T00:00:00Z',
+          lookup: true,
+          update: { addTags: ['follow-up'] },
+        }),
+      ),
+    ]);
+    const first = calendar.create({
+      ...createInput,
+      title: 'Interview',
+      tags: ['career'],
+    });
+    const second = calendar.create({
+      ...createInput,
+      title: 'Review',
+      tags: ['work'],
+      start: '2026-12-20T15:00:00Z',
+      end: '2026-12-20T16:00:00Z',
+    });
+    const reply = await send("Add the tag follow-up to tomorrow's event");
+    expect(reply.updateChoices?.map((choice) => choice.id)).toEqual([
+      first.id,
+      second.id,
+    ]);
+    expect(reply.updateChoices?.map((choice) => choice.preview.event)).toEqual([
+      { ...eventInput(first), tags: ['career', 'follow-up'] },
+      { ...eventInput(second), tags: ['work', 'follow-up'] },
+    ]);
+    expect(calendar.list()).toEqual([first, second]);
+    expect((await send('yes')).updateChoices).toHaveLength(2);
+    expect(calendar.list()).toEqual([first, second]);
+
+    const changed = await engine.handle({
+      type: 'confirm-update',
+      id: second.id,
+    });
+    expect(changed.text).toContain('Updated');
+    expect(calendar.get(first.id)).toEqual(first);
+    expect(calendar.get(second.id)).toEqual({
+      ...second,
+      tags: ['work', 'follow-up'],
+    });
+    expect(onMutation).toHaveBeenCalledOnce();
+    expect(api.bodies).toHaveLength(1);
+    expect(
+      (await engine.handle({ type: 'confirm-update', id: first.id })).text,
+    ).toContain('no matching update');
+    await engine.handle({ type: 'undo' });
+    expect(calendar.list()).toEqual([first, second]);
+  });
+
+  it('retains the original edit request when a model omits the lookup flag and answers with a list', async () => {
+    const { send, engine, calendar, api, add } = fixture([
+      completion(
+        tool('get_events', {
+          start: '2026-12-20T00:00:00Z',
+          end: '2026-12-21T00:00:00Z',
+        }),
+      ),
+      completion({
+        content: JSON.stringify({
+          kind: 'answer',
+          text: 'Which event should I tag?',
+        }),
+      }),
+      completion(tool('update_event', { id: '2', addTags: ['follow-up'] })),
+    ]);
+    add('Interview');
+    const selected = add('Review');
+    const prompt = "Add the tag follow-up to tomorrow's event";
+    expect((await send(prompt)).events).toHaveLength(2);
+    const reply = await engine.handle({ type: 'select', id: selected.id });
+    expect(reply.preview?.event.tags).toEqual(['follow-up']);
+    expect(reply.preview?.previous?.id).toBe(selected.id);
+    expect(calendar.get(selected.id)).toEqual(selected);
+    expect(JSON.stringify(api.bodies[2].messages)).toContain(prompt);
+    expect(JSON.stringify(api.bodies[2].messages)).toContain(
+      'I selected event ID',
+    );
+    await engine.handle({ type: 'confirm' });
+    expect(calendar.get(selected.id)?.tags).toEqual(['follow-up']);
+  });
+
+  it('resolves an explicit ambiguous lookup into confirmation cards even when the first tool omitted the patch', async () => {
+    const { send, calendar, engine, add, api } = fixture([
+      completion(
+        tool('get_events', {
+          start: '2026-12-20T00:00:00Z',
+          end: '2026-12-21T00:00:00Z',
+          lookup: true,
+        }),
+      ),
+      completion(tool('update_event', { id: '1', addTags: ['follow-up'] })),
+    ]);
+    const first = add('Interview');
+    const second = add('Review');
+    const reply = await send("Add the tag follow-up to tomorrow's event");
+    expect(reply.updateChoices?.map((candidate) => candidate.id)).toEqual([
+      first.id,
+      second.id,
+    ]);
+    await engine.handle({ type: 'confirm-update', id: second.id });
+    expect(calendar.get(second.id)?.tags).toEqual(['follow-up']);
+    expect(calendar.get(first.id)).toEqual(first);
+    expect(api.bodies).toHaveLength(2);
+  });
+
+  it('accepts a validated update proposal after a read tool omitted the lookup flag', async () => {
+    const { send, calendar, engine, add } = fixture([
+      completion(
+        tool('get_events', {
+          start: '2026-12-20T00:00:00Z',
+          end: '2026-12-21T00:00:00Z',
+        }),
+      ),
+      completion(tool('update_event', { id: '1', addTags: ['follow-up'] })),
+    ]);
+    const first = add('Interview');
+    const second = add('Review');
+    const reply = await send("Add the tag follow-up to tomorrow's event");
+    expect(reply.updateChoices).toHaveLength(2);
+    await engine.handle({ type: 'confirm-update', id: second.id });
+    expect(calendar.get(first.id)).toEqual(first);
+    expect(calendar.get(second.id)?.tags).toEqual(['follow-up']);
+  });
+
+  it('rejects stale update choices and cancels the entire choice list safely', async () => {
+    const lookup = () =>
+      completion(
+        tool('get_events', {
+          start: '2026-12-20T00:00:00Z',
+          end: '2026-12-21T00:00:00Z',
+          lookup: true,
+          update: { addTags: ['follow-up'] },
+        }),
+      );
+    const { send, calendar, engine, add } = fixture([lookup(), lookup()]);
+    const first = add('Interview');
+    const second = add('Review');
+    await send("Add the tag follow-up to tomorrow's event");
+    const changed = calendar.update(first.id, {
+      ...eventInput(first),
+      title: 'Changed manually',
+    });
+    expect(
+      (await engine.handle({ type: 'confirm-update', id: first.id })).text,
+    ).toContain('changed since the preview');
+    expect(calendar.get(first.id)).toEqual(changed);
+    expect(calendar.get(second.id)).toEqual(second);
+    await send("Add the tag follow-up to tomorrow's event");
+    await engine.handle({ type: 'cancel' });
+    expect(
+      (await engine.handle({ type: 'confirm-update', id: second.id })).text,
+    ).toContain('no matching update');
+    expect(calendar.get(second.id)).toEqual(second);
+  });
+
+  it('asks for renewed confirmation when a candidate preview gains a conflict', async () => {
+    const { send, calendar, engine, add } = fixture([
+      completion(
+        tool('get_events', {
+          start: '2026-12-20T00:00:00Z',
+          end: '2026-12-21T00:00:00Z',
+          lookup: true,
+          update: { addTags: ['follow-up'] },
+        }),
+      ),
+    ]);
+    const first = add('Interview');
+    add('Review', '', '2026-12-20T15:00:00Z', '2026-12-20T16:00:00Z');
+    await send("Add the tag follow-up to tomorrow's event");
+    add('New conflict');
+    const refreshed = await engine.handle({
+      type: 'confirm-update',
+      id: first.id,
+    });
+    expect(refreshed.preview?.conflicts).toHaveLength(1);
+    expect(calendar.get(first.id)).toEqual(first);
+    await engine.handle({ type: 'confirm' });
+    expect(calendar.get(first.id)?.tags).toEqual(['follow-up']);
   });
 
   it('lets the LLM answer using actual read results and preserves event cards', async () => {

@@ -177,6 +177,10 @@ export class RuleBasedAssistantEngine
           return this.undo();
         case 'select':
           return this.select(input.id);
+        case 'confirm-update':
+          return this.reply(
+            'There is no matching update awaiting confirmation.',
+          );
         case 'text':
           return this.handleText(input.text.trim());
       }
@@ -580,32 +584,52 @@ export class RuleBasedAssistantEngine
     );
   }
 
+  previewCommand(input: unknown): MutationPreview {
+    const command = commandSchema.parse(input);
+    if (
+      command.name !== 'create_event' &&
+      command.name !== 'update_event' &&
+      command.name !== 'delete_event'
+    )
+      throw new Error('Only mutations can be previewed.');
+    const before =
+      command.name === 'create_event'
+        ? undefined
+        : requireEvent(this.calendar, command.args.id);
+    return this.buildPreview(command, before);
+  }
+
+  private buildPreview(
+    command: MutationCommand,
+    before?: CalendarEvent,
+  ): MutationPreview {
+    const event =
+      command.name === 'delete_event'
+        ? eventInput(before!)
+        : command.args.event;
+    const conflicts =
+      command.name === 'delete_event'
+        ? []
+        : ordered(this.calendar.findOverlaps({ ...event, id: before?.id }));
+    const action =
+      command.name === 'create_event'
+        ? 'create'
+        : command.name === 'update_event'
+          ? 'update'
+          : 'delete';
+    return { action, event, previous: before, conflicts };
+  }
+
   private preview(
     command: MutationCommand,
     before?: CalendarEvent,
   ): AssistantReply {
     const valid = commandSchema.parse(command) as MutationCommand;
-    const event =
-      valid.name === 'delete_event' ? eventInput(before!) : valid.args.event;
-    const conflicts =
-      valid.name === 'delete_event'
-        ? []
-        : ordered(this.calendar.findOverlaps({ ...event, id: before?.id }));
-    const action =
-      valid.name === 'create_event'
-        ? 'create'
-        : valid.name === 'update_event'
-          ? 'update'
-          : 'delete';
+    const preview = this.buildPreview(valid, before);
+    const { action, event, conflicts } = preview;
     const duplicate =
       action === 'create' &&
       conflicts.some((existing) => sameEventSchedule(existing, event));
-    const preview: MutationPreview = {
-      action,
-      event,
-      previous: before,
-      conflicts,
-    };
     this.pending = { kind: 'confirm', command: valid, before, preview };
     return this.reply(
       `Review the proposed ${action === 'delete' ? 'deletion' : action === 'create' ? 'event' : 'change'} and confirm.${conflicts.length ? ` It overlaps ${conflicts.length} existing event(s).` : ''}${duplicate ? ' An event with the same title and dates already exists.' : ''}`,

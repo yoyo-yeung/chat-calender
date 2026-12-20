@@ -43,7 +43,7 @@
 
 - Connect to verified free models directly from the browser and check model capabilities.
 - Add memory-only user API key settings, connection tests and explicit AI mode selection.
-- Use the LLM for conversational interpretation, partial event edits, and local semantic search tool selection.
+- Use the LLM for conversational interpretation, partial event edits, and local semantic search tool selection. Preview ambiguous updates per candidate with individual confirmation buttons and retain the original request through selection.
 - Validate tool and structured JSON commands, reuse local previews/confirmation and undo, and support cancellation and explicit Basic mode selection.
 - Document external inference privacy and mock OpenRouter in automated tests.
 

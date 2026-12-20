@@ -7,12 +7,54 @@ import {
   type ToolDefinition,
 } from './OpenRouterClient';
 
+const updateFields = {
+  changes: z
+    .strictObject({
+      title: z.string().trim().min(1).optional(),
+      description: z.string().optional(),
+      category: categorySchema.optional(),
+      tags: z.array(z.string().trim().min(1)).optional(),
+      location: z.string().optional(),
+      allDay: z.boolean().optional(),
+      start: z.string().optional(),
+      end: z.string().optional(),
+    })
+    .optional(),
+  addTags: z.array(z.string().trim().min(1)).optional(),
+  removeTags: z.array(z.string().trim().min(1)).optional(),
+};
+
+const hasChanges = ({
+  changes,
+  addTags,
+  removeTags,
+}: {
+  changes?: object;
+  addTags?: string[];
+  removeTags?: string[];
+}) =>
+  Boolean(
+    (changes && Object.keys(changes).length) ||
+    addTags?.length ||
+    removeTags?.length,
+  );
+
+const updatePatchSchema = z
+  .strictObject(updateFields)
+  .refine(hasChanges, 'Provide at least one change.');
+export type ModelUpdatePatch = z.infer<typeof updatePatchSchema>;
+
 const lookupFields = {
   lookup: z
     .boolean()
     .optional()
     .describe(
-      'True when finding the target of a requested update or deletion.',
+      'True when finding the target of a requested update or deletion. False for an ordinary read.',
+    ),
+  update: updatePatchSchema
+    .optional()
+    .describe(
+      'The requested update to preview for each matching event. Include this when the user asks to add or remove tags or modify fields and the target is unknown.',
     ),
 };
 const searchFields = {
@@ -23,32 +65,8 @@ const searchFields = {
 };
 
 const updateSchema = z
-  .strictObject({
-    id: z.string().min(1),
-    changes: z
-      .strictObject({
-        title: z.string().trim().min(1).optional(),
-        description: z.string().optional(),
-        category: categorySchema.optional(),
-        tags: z.array(z.string().trim().min(1)).optional(),
-        location: z.string().optional(),
-        allDay: z.boolean().optional(),
-        start: z.string().optional(),
-        end: z.string().optional(),
-      })
-      .optional(),
-    addTags: z.array(z.string().trim().min(1)).optional(),
-    removeTags: z.array(z.string().trim().min(1)).optional(),
-  })
-  .refine(
-    ({ changes, addTags, removeTags }) =>
-      Boolean(
-        (changes && Object.keys(changes).length) ||
-        addTags?.length ||
-        removeTags?.length,
-      ),
-    'Provide at least one change.',
-  );
+  .strictObject({ id: z.string().min(1), ...updateFields })
+  .refine(hasChanges, 'Provide at least one change.');
 
 const modelRegistry = {
   ...commandRegistry,
@@ -77,11 +95,11 @@ const descriptions: Record<keyof typeof modelRegistry, string> = {
   delete_event:
     'Propose deleting one known event ID; confirmation is required.',
   get_events:
-    'Retrieve actual events overlapping the requested date/time range. Set summary for a schedule summary or lookup to resolve a mutation target.',
+    'Retrieve actual events overlapping the requested date/time range. Set summary for a schedule summary. For an update with an unknown target, set lookup true and include the update patch to preview each matching event.',
   search_events:
-    'Find events by exact keywords or category, optionally by date range. Set lookup when identifying an event to update or delete.',
+    'Find events by exact keywords or category, optionally by date range. Set lookup true when identifying an event to update or delete, and include update for known field/tag changes. Set lookup false for ordinary searches.',
   search_similar_events:
-    'Find conceptually related events using local semantic similarity, optionally filtered by category or date range. Use when exact wording is unknown, or to find related concepts. Set lookup when identifying a mutation target.',
+    'Find conceptually related events using local semantic similarity, optionally filtered by category or date range. Use when exact wording is unknown, or to find related concepts. Set lookup true when identifying a mutation target, and include update for known field/tag changes. Set lookup false for ordinary searches.',
   check_conflicts: 'Check actual overlapping events in a date/time range.',
   find_free_slots:
     'Find actual available time intervals of at least the specified number of minutes.',

@@ -12,6 +12,7 @@ import type {
   AssistantEngine,
   AssistantInput,
   AssistantReply,
+  MutationPreview,
 } from '../domain/AssistantEngine';
 
 interface Props {
@@ -98,6 +99,38 @@ function EventCard({
   );
 }
 
+function PreviewDetails({ preview }: { preview: MutationPreview }) {
+  return (
+    <>
+      <p className="assistant-preview-label">
+        {preview.action === 'delete'
+          ? 'Event to delete'
+          : preview.action === 'update'
+            ? 'Proposed update'
+            : 'New event'}
+      </p>
+      {preview.action === 'update' && preview.previous && (
+        <div className="assistant-before">
+          <p>Current event</p>
+          <EventCard event={preview.previous} showDetails />
+        </div>
+      )}
+      {preview.action === 'update' && (
+        <p className="assistant-preview-label">After update</p>
+      )}
+      <EventCard event={preview.event} showDetails />
+      {preview.conflicts.length > 0 && (
+        <div className="assistant-conflicts">
+          <p>Scheduling conflict</p>
+          {preview.conflicts.map((event) => (
+            <EventCard key={event.id} event={event} />
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
 function labelFor(input: AssistantInput): string {
   switch (input.type) {
     case 'text':
@@ -108,6 +141,8 @@ function labelFor(input: AssistantInput): string {
       return 'Cancel';
     case 'select':
       return 'Select event';
+    case 'confirm-update':
+      return 'Confirm update';
     case 'undo':
       return 'Undo last change';
   }
@@ -285,34 +320,32 @@ export function AssistantPanel({
                     onSelect={active ? () => select(event) : undefined}
                   />
                 ))}
+                {reply.updateChoices?.map(({ id, preview }, choiceIndex) => (
+                  <div key={id} className="assistant-preview">
+                    <p className="assistant-preview-label">
+                      {choiceIndex + 1}.{' '}
+                      {preview.previous?.title ?? preview.event.title}
+                    </p>
+                    <PreviewDetails preview={preview} />
+                    {active && (
+                      <button
+                        className="primary-button w-full"
+                        aria-label={`Confirm update to ${preview.previous?.title ?? preview.event.title}, ${formatEventTime(preview.previous ?? preview.event)}`}
+                        onClick={() =>
+                          void send(
+                            { type: 'confirm-update', id },
+                            `Confirm update to ${preview.previous?.title ?? preview.event.title}`,
+                          )
+                        }
+                      >
+                        Confirm update
+                      </button>
+                    )}
+                  </div>
+                ))}
                 {reply.preview && (
                   <div className="assistant-preview">
-                    <p className="assistant-preview-label">
-                      {reply.preview.action === 'delete'
-                        ? 'Event to delete'
-                        : reply.preview.action === 'update'
-                          ? 'Proposed update'
-                          : 'New event'}
-                    </p>
-                    {reply.preview.action === 'update' &&
-                      reply.preview.previous && (
-                        <div className="assistant-before">
-                          <p>Current event</p>
-                          <EventCard
-                            event={reply.preview.previous}
-                            showDetails
-                          />
-                        </div>
-                      )}
-                    <EventCard event={reply.preview.event} showDetails />
-                    {reply.preview.conflicts.length > 0 && (
-                      <div className="assistant-conflicts">
-                        <p>Scheduling conflict</p>
-                        {reply.preview.conflicts.map((event) => (
-                          <EventCard key={event.id} event={event} />
-                        ))}
-                      </div>
-                    )}
+                    <PreviewDetails preview={reply.preview} />
                     {active && (
                       <div className="assistant-actions">
                         <button
