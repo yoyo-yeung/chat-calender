@@ -28,6 +28,7 @@ DayPilot is a local-first personal calendar with a deterministic assistant, loca
 - Prefer local assets and keep static deployment under a repository subpath working.
 - Add focused tests for new behaviour, especially validation, domain operations and persistence errors.
 - Run `npm run typecheck`, `npm run lint`, `npm run format:check`, `npm test` and `npm run build` before submitting changes.
+- Run `npm run test:e2e` against a fresh production build when a browser is available. Browser tests must mock inference and avoid external model downloads and credentials.
 - Update the architecture and roadmap when design decisions change.
 
 The foundation, manual calendar, deterministic assistant, local semantic retrieval and optional OpenRouter AI milestones are implemented. Future model-based inference must use the shared assistant interface and command validation.

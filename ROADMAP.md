@@ -43,7 +43,8 @@
 
 - Connect to verified free models directly from the browser and check model capabilities.
 - Add memory-only user API key settings, connection tests and explicit AI mode selection.
-- Validate tool and structured JSON commands, reuse local previews/confirmation and undo, and support cancellation and Basic fallback.
+- Use the LLM for conversational interpretation, partial event edits, and local semantic search tool selection.
+- Validate tool and structured JSON commands, reuse local previews/confirmation and undo, and support cancellation and explicit Basic mode selection.
 - Document external inference privacy and mock OpenRouter in automated tests.
 
 ## 7. Optional browser-based LLM inference
@@ -53,8 +54,13 @@
 - Run inference locally and handle unsupported devices and resource limits.
 - Reuse the assistant engine interface and validated command registry.
 
-## 8. Release hardening
+## 8. Engineering review and release hardening
 
-- Verify browser compatibility, responsiveness and accessibility.
-- Evaluate offline application loading and model asset caching.
-- Publish and test the static build on GitHub Pages.
+- [x] Guard stale manual edits, duplicate schedules, overnight dates, ambiguous numeric dates and interrupted model searches.
+- [x] Improve responsive layouts, keyboard navigation, dialog focus, theme persistence, event cards and demo data.
+- [x] Lazy-load assistant engines, reuse date-range and embedding validation, and bound sidebar rendering.
+- [x] Expand Vitest and add Playwright testing with mocked browser inference and a CI workflow.
+- [x] Document measured build sizes, test results and remaining limitations in [the engineering review](docs/engineering-review.md).
+- [ ] Verify additional browser engines and assistive technology on the deployed build.
+- [ ] Evaluate fully offline application loading and persistent static asset caching.
+- [ ] Publish and test the static build on GitHub Pages.

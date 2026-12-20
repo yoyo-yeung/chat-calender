@@ -55,9 +55,11 @@ Basic mode is the default and works without an API key. To use AI mode:
 4. Choose a verified free text model from the dynamically refreshed list. The default is [openrouter/free](https://openrouter.ai/openrouter/free).
 5. Read the data-sharing notice and select **Enable AI mode**. Use **Switch to Basic mode** at any time. Remove the key in AI settings to disconnect.
 
-The app calls OpenRouter's [chat completions API](https://openrouter.ai/docs/quickstart) directly from the browser. It verifies the selected free router or `:free` variant against the current public model catalog before every completion, uses a [zero-price provider ceiling](https://openrouter.ai/docs/guides/routing/provider-selection) for prompt, completion, request and image charges, and supplies no paid fallback models. Model availability, free quotas and supported features may change. If no compatible free route is available, AI falls back to Basic mode. Browser CORS was verified with a public catalog request, key/chat preflights from a GitHub Pages origin, and browser-readable HTTP 401 responses using an intentionally invalid token. Authenticated completions require the user's own key.
+The app calls OpenRouter's [chat completions API](https://openrouter.ai/docs/quickstart) directly from the browser. It verifies the selected free router or `:free` variant against the current public model catalog before every completion, uses a [zero-price provider ceiling](https://openrouter.ai/docs/guides/routing/provider-selection) for prompt, completion, request and image charges, and supplies no paid fallback models. Model availability, free quotas and supported features may change. Start with the default Free Models Router for automatic free-model selection. All free variants share the account’s daily and per-minute quotas. Use **Test connection** to view the current daily allowance when OpenRouter provides it. A provider capacity limit can occur even with requests remaining, in which case selecting another verified free model may help. DayPilot distinguishes provider overload from the shared per-minute limit when OpenRouter supplies the error source. If no compatible free route is available, AI reports the error and the user can switch to Basic mode. Browser CORS was verified with a public catalog request, key/chat preflights from a GitHub Pages origin, and browser-readable HTTP 401 responses using an intentionally invalid token. Authenticated completions require the user's own key.
 
-AI mode uses function tools when the model advertises their support, or validated JSON commands for text models without tools. The conversation planner can ask for clarification, search for an existing event, request selection among ambiguous matches and propose calendar mutations. It uses actual local service results for summaries and cards. A single unambiguous lookup can be followed by one extra model request to prepare a change. Every create, update and delete still requires the local confirmation buttons or an explicit confirmation response. Undo also uses the shared local history. Free-model limitations or invalid model output can produce a Basic-mode fallback or require rephrasing.
+On 19 December 2026, [Flint 1.1 (free)](https://openrouter.ai/recursive/flint-v1.1:free) completed a live synthetic DayPilot test covering semantic tool selection, a grounded answer and a tag-edit preview. It is worth trying when available. The free NVIDIA Nemotron 3.5 Super VL model also completed that test, but its [endpoint terms](https://openrouter.ai/nvidia/nemotron-3.5-super-vl:free) restrict submission of personal and confidential information. Free model availability changes and these individual tests do not establish a reliability guarantee.
+
+AI mode uses function tools when the model advertises support, or validated JSON commands for text models without tools. The LLM handles conversational interpretation, clarification, tool choice and answers based on actual local tool results. It can use keyword search, local semantic search (`search_similar_events`), date lookups, conflict checks and availability. Follow-up edits can change individual fields or add and remove tags on a selected event while retaining the existing dates and other fields. Every create, update and delete requires a local preview and confirmation. Ambiguous lookup targets require selection. Undo uses the shared local history. Invalid model output or unavailable models produce an error with the option to switch to Basic mode manually. The AI may use multiple free requests to look up events and answer a question, so free-model rate limits still apply.
 
 **Privacy and key handling:** AI mode sends your prompts, bounded recent AI conversation text and relevant event information to OpenRouter and the selected model provider. The app does not transmit your entire calendar upfront. Read operations and selected event context are kept limited, and imported event text is treated as untrusted data. Review [OpenRouter’s privacy policy](https://openrouter.ai/privacy) and your provider/account privacy settings before using AI mode on sensitive events. Calendar data and semantic embeddings remain stored locally.
 
@@ -78,7 +80,7 @@ Enter a concept in the calendar search field and select **Search by meaning**. R
 | Public model assets      | Approximately 23 MB for [quantized weights](https://huggingface.co/Xenova/all-MiniLM-L6-v2/blob/751bff37182d3f1213fa05d7196b954e230abad9/onnx/model_quantized.onnx), plus approximately 0.7 MB tokenizer and small configuration files           |
 | Runtime                  | Transformers.js 3.8.1 and single-threaded CPU/WASM inside a Web Worker. The site also serves the approximately 21.6 MB uncompressed WASM asset and worker JavaScript on first semantic use. Transfer sizes depend on static hosting compression. |
 
-The model is loaded only when a user explicitly requests semantic search. Download and loading progress is visible in the search tools and assistant. The worker downloads public model files from the pinned Hugging Face repository and loads runtime assets from the same static site. Embedding inference passes event text and queries to the local worker. The calendar sidebar and Basic mode semantic searches stay local; prompts explicitly sent in AI mode are subject to the OpenRouter privacy boundary described above. See the [Transformers.js pipeline documentation](https://huggingface.co/docs/transformers.js/v3.8.1/pipelines) for runtime details.
+The model is loaded on demand when the user requests semantic search or the AI invokes the semantic search tool. Download and loading progress is visible in the search tools and assistant. The worker downloads public model files from the pinned Hugging Face repository and loads runtime assets from the same static site. Embedding inference passes event text and queries to the local worker. The calendar sidebar and Basic mode semantic searches stay local; prompts explicitly sent in AI mode are subject to the OpenRouter privacy boundary described above. See the [Transformers.js pipeline documentation](https://huggingface.co/docs/transformers.js/v3.8.1/pipelines) for runtime details.
 
 The app stores model files in an application-specific Cache Storage cache and event vectors in IndexedDB. Each vector is keyed by event ID, a SHA-256 fingerprint of title, description, category and tags, and a model/text-format version. Edits, imports, deletion, undo and cross-tab calendar updates reconcile existing vectors without loading the model. Date and time changes apply immediately to filtering and reuse vectors when embedded content is unchanged.
 
@@ -102,7 +104,7 @@ The optional Node.js script downloads only public model assets into a temporary 
 
 Events are stored in browser localStorage under `daypilot.calendar`, using a versioned JSON envelope. Data is scoped to the browser profile and site origin. Clearing site storage removes local events, so use JSON export for backups.
 
-Timed events are entered and displayed in the browser's local time zone and stored as UTC timestamps. All-day events use date-only values with exclusive end dates internally. The editor displays an inclusive last day for convenience. Nonexistent local times during daylight-saving changes are rejected. Ambiguous repeated local times use the browser's offset selection for new times, and existing instants are preserved when unchanged.
+Timed events are entered and displayed in the browser's local time zone and stored as UTC timestamps. The editor rejects stale updates or deletions if another tab changes the event. Matching event titles and dates require explicit duplicate confirmation when creating an event. All-day events use date-only values with exclusive end dates internally. The editor displays an inclusive last day for convenience. Nonexistent local times during daylight-saving changes are rejected. Ambiguous repeated local times use the browser's offset selection for new times, and existing instants are preserved when unchanged.
 
 If stored data is unreadable, DayPilot displays an error and blocks writes. Download the original stored data using the recovery button before correcting the stored data, then retry. A failed save leaves the existing stored calendar intact.
 
@@ -130,6 +132,19 @@ Open the local address printed by Vite.
 | `npm run format:check` | Check formatting                                 |
 | `npm test`             | Run Vitest once                                  |
 | `npm run test:watch`   | Run Vitest in watch mode                         |
+| `npm run test:e2e`     | Run Playwright against the production preview    |
+
+### Browser tests
+
+Install the Playwright Chromium browser once, build the site, and run the end-to-end suite.
+
+```bash
+npx playwright install chromium
+npm run build
+npm run test:e2e
+```
+
+With Microsoft Edge already installed, you can run `PLAYWRIGHT_CHANNEL=msedge npm run test:e2e` instead of downloading Chromium. Tests use fictional calendar data, mock semantic inference and block external network requests. The CI workflow runs lint, formatting, type checking, Vitest, the build and Playwright.
 
 ## Static deployment
 
@@ -139,14 +154,15 @@ The development and preview servers are local tooling. The deployed app needs on
 
 ## Technology
 
-React, strict TypeScript, Vite, Tailwind CSS, FullCalendar, Zustand, Zod, Chrono Node, Transformers.js, IndexedDB, optional OpenRouter, Vitest, React Testing Library, ESLint and Prettier.
+React, strict TypeScript, Vite, Tailwind CSS, FullCalendar, Zustand, Zod, Chrono Node, Transformers.js, IndexedDB, optional OpenRouter, Vitest, React Testing Library, Playwright, ESLint and Prettier.
 
 ## Privacy
 
-DayPilot keeps calendar data in browser localStorage and assistant conversations in page memory. Deterministic commands require no network access after the application loads. Optional semantic search downloads public model assets and performs all inference locally. Basic mode and the calendar sidebar keep event text and queries on the device. Optional AI mode sends prompts and relevant event information to OpenRouter and its model provider after explicit enablement. Calendar persistence stays local. DayPilot requires no application accounts, backend services or cloud storage, and Basic mode requires no API key.
+DayPilot keeps calendar data in browser localStorage and assistant conversations in page memory. Basic mode loads its lazy engine JavaScript from the same static site on first use and requires no external inference. Optional semantic search downloads public model assets and performs all inference locally. Basic mode and the calendar sidebar keep event text and queries on the device. Optional AI mode sends prompts and relevant event information to OpenRouter and its model provider after explicit enablement. Calendar persistence stays local. DayPilot requires no application accounts, backend services or cloud storage, and Basic mode requires no API key.
 
 ## Project documentation
 
+- [Engineering and UX review](docs/engineering-review.md)
 - [Architecture](docs/architecture.md)
 - [Roadmap](ROADMAP.md)
 - [Contributor instructions](AGENTS.md)
